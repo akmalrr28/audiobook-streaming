@@ -4,25 +4,37 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.ui.Modifier
+import androidx.activity.viewModels
+import com.example.audiobookstreamer.data.preferences.SettingsRepository
+import com.example.audiobookstreamer.ui.navigation.AppShell
+import com.example.audiobookstreamer.ui.player.PlayerViewModel
+import com.example.audiobookstreamer.ui.settings.SettingsViewModel
 import com.example.audiobookstreamer.ui.theme.AudiobookStreamerTheme
 
 /** Single-activity entry point for the Audiobook Streamer app. */
 class MainActivity : ComponentActivity() {
+
+    private val settingsRepository by lazy {
+        SettingsRepository(applicationContext)
+    }
+
+    private val settingsViewModel by viewModels<SettingsViewModel> {
+        SettingsViewModel.Factory(settingsRepository)
+    }
+
+    private val playerViewModel by viewModels<PlayerViewModel> {
+        PlayerViewModel.Factory(applicationContext, settingsRepository)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             AudiobookStreamerTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    // Fase 0: layar kosong
-                }
+                AppShell(
+                    playerViewModel = playerViewModel,
+                    settingsViewModel = settingsViewModel
+                )
             }
         }
     }

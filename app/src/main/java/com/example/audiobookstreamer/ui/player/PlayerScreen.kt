@@ -1,0 +1,221 @@
+package com.example.audiobookstreamer.ui.player
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.audiobookstreamer.player.PlaybackStatus
+import com.example.audiobookstreamer.player.PlayerUiState
+import com.example.audiobookstreamer.ui.common.TimeFormatter
+
+/**
+ * Single-file WebDAV streaming screen with manual .m4b path input,
+ * play/pause control, seek bar, and current time / duration display.
+ */
+@Composable
+fun PlayerScreen(
+    filePathInput: String,
+    hasCredentials: Boolean,
+    playerState: PlayerUiState,
+    onFilePathChange: (String) -> Unit,
+    onStartStreaming: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+
+    val durationMs = playerState.durationMs
+    val currentMs = if (isScrubbing && durationMs > 0L) {
+        (scrubFraction * durationMs).toLong()
+    } else {
+        playerState.currentPositionMs
+    }
+    val sliderValue = if (isScrubbing) {
+        scrubFraction
+    } else if (durationMs > 0L) {
+        (playerState.currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        if (!hasCredentials) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Kredensial WebDAV belum diisi",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = "Isi URL WebDAV, username, dan password terlebih dahulu di menu Pengaturan.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedButton(onClick = onOpenSettings) {
+                        Text("Buka Pengaturan")
+                    }
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = filePathInput,
+            onValueChange = onFilePathChange,
+            label = { Text("Path file .m4b di WebDAV") },
+            placeholder = { Text("Audiobooks/judul-buku.m4b") },
+            supportingText = { Text("Relatif terhadap URL WebDAV (atau URL penuh).") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Button(
+            onClick = onStartStreaming,
+            enabled = filePathInput.isNotBlank(),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Muat & Putar")
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = playerState.activeBookTitle.ifBlank { "Belum ada buku dimuat" },
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Text(
+                    text = formatStatusLine(playerState),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (playerState.status == PlaybackStatus.ERROR) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+
+                val errorMsg = playerState.errorMessage
+                if (errorMsg != null) {
+                    Text(
+                        text = errorMsg,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                Slider(
+                    value = sliderValue,
+                    onValueChange = { newValue ->
+                        isScrubbing = true
+                        scrubFraction = newValue
+                    },
+                    onValueChangeFinished = {
+                        if (durationMs > 0L) {
+                            onSeekTo((scrubFraction * durationMs).toLong())
+                        }
+                        isScrubbing = false
+                    },
+                    enabled = durationMs > 0L,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = TimeFormatter.formatMs(currentMs),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = if (durationMs > 0L) TimeFormatter.formatMs(durationMs) else "--:--",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Button(
+                    onClick = onTogglePlayPause,
+                    enabled = playerState.status == PlaybackStatus.READY ||
+                        playerState.status == PlaybackStatus.BUFFERING ||
+                        playerState.status == PlaybackStatus.ENDED,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        when {
+                            playerState.isPlaying -> "Pause"
+                            playerState.status == PlaybackStatus.ENDED -> "Putar Ulang"
+                            else -> "Play"
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatStatusLine(state: PlayerUiState): String {
+    val baseStatus = when (state.status) {
+        PlaybackStatus.IDLE -> "Siap memuat file"
+        PlaybackStatus.LOADING -> "Menghubungkan ke server..."
+        PlaybackStatus.BUFFERING -> "Buffering..."
+        PlaybackStatus.READY -> if (state.isPlaying) "Sedang memutar" else "Dijeda"
+        PlaybackStatus.ENDED -> "Selesai"
+        PlaybackStatus.ERROR -> "Terjadi kesalahan"
+    }
+    val rangeTag = when {
+        state.rangeDiagnostics.hasSeen206 -> "HTTP 206 Range OK (${state.rangeDiagnostics.requestCount} req)"
+        state.rangeDiagnostics.isRangeSupported -> "Range didukung (HTTP ${state.rangeDiagnostics.lastHttpCode ?: "-"})"
+        state.rangeDiagnostics.lastHttpCode != null -> "HTTP ${state.rangeDiagnostics.lastHttpCode}"
+        else -> null
+    }
+    return if (rangeTag != null) "$baseStatus • $rangeTag" else baseStatus
+}
