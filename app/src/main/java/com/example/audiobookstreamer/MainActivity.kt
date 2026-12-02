@@ -6,6 +6,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
+import com.example.audiobookstreamer.data.webdav.WebDavClient
+import com.example.audiobookstreamer.ui.library.LibraryViewModel
 import com.example.audiobookstreamer.ui.navigation.AppShell
 import com.example.audiobookstreamer.ui.player.PlayerViewModel
 import com.example.audiobookstreamer.ui.settings.SettingsViewModel
@@ -16,6 +18,14 @@ class MainActivity : ComponentActivity() {
 
     private val settingsRepository by lazy {
         SettingsRepository(applicationContext)
+    }
+
+    private val webDavClient by lazy {
+        WebDavClient()
+    }
+
+    private val libraryViewModel by viewModels<LibraryViewModel> {
+        LibraryViewModel.Factory(settingsRepository, webDavClient)
     }
 
     private val settingsViewModel by viewModels<SettingsViewModel> {
@@ -32,6 +42,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             AudiobookStreamerTheme {
                 AppShell(
+                    libraryViewModel = libraryViewModel,
                     playerViewModel = playerViewModel,
                     settingsViewModel = settingsViewModel
                 )

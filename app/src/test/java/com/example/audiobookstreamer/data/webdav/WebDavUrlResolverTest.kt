@@ -1,6 +1,7 @@
 package com.example.audiobookstreamer.data.webdav
 
 import com.example.audiobookstreamer.data.model.WebDavSettings
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -65,5 +66,17 @@ class WebDavUrlResolverTest {
         val rendered = settings.toString()
         assertFalse(rendered.contains("super-secret-password"))
         assertTrue(rendered.contains("<redacted>"))
+    }
+
+    @Test
+    fun normalizesDirectoryUrlsAndComputesRelativePaths() {
+        val normalized = WebDavUrlResolver.normalizeDirectoryUrl("https://app.koofr.net/dav/Koofr")
+        assertEquals("https://app.koofr.net/dav/Koofr/", normalized.toString())
+
+        val relative = WebDavUrlResolver.computeRelativePath(
+            baseUrl = "https://app.koofr.net/dav/Koofr/".toHttpUrl(),
+            itemUrl = "https://app.koofr.net/dav/Koofr/Audiobook/Book%20One.m4b".toHttpUrl()
+        )
+        assertEquals("Audiobook/Book One.m4b", relative)
     }
 }

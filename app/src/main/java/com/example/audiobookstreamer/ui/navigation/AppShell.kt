@@ -16,27 +16,32 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.audiobookstreamer.ui.library.LibraryScreen
+import com.example.audiobookstreamer.ui.library.LibraryViewModel
 import com.example.audiobookstreamer.ui.player.PlayerScreen
 import com.example.audiobookstreamer.ui.player.PlayerViewModel
 import com.example.audiobookstreamer.ui.settings.SettingsScreen
 import com.example.audiobookstreamer.ui.settings.SettingsViewModel
 
 private enum class AppTab(val label: String) {
+    LIBRARY("Pustaka"),
     PLAYER("Pemutar"),
     SETTINGS("Pengaturan")
 }
 
 /**
- * Top-level Material 3 shell switching between the single-file player and settings screen.
+ * Top-level Material 3 shell switching between library browser, player, and settings.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppShell(
+    libraryViewModel: LibraryViewModel,
     playerViewModel: PlayerViewModel,
     settingsViewModel: SettingsViewModel
 ) {
-    var activeTab by rememberSaveable { mutableStateOf(AppTab.PLAYER) }
+    var activeTab by rememberSaveable { mutableStateOf(AppTab.LIBRARY) }
 
+    val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
     val settingsForm by settingsViewModel.formState.collectAsStateWithLifecycle()
     val playerState by playerViewModel.playerState.collectAsStateWithLifecycle()
     val savedSettings by playerViewModel.settingsState.collectAsStateWithLifecycle()
@@ -65,6 +70,19 @@ fun AppShell(
             }
 
             when (activeTab) {
+                AppTab.LIBRARY -> LibraryScreen(
+                    uiState = libraryState,
+                    onOpenFolder = libraryViewModel::openFolder,
+                    onOpenBook = { book ->
+                        playerViewModel.openBook(book)
+                        activeTab = AppTab.PLAYER
+                    },
+                    onNavigateUp = libraryViewModel::navigateUp,
+                    onRefresh = libraryViewModel::refresh,
+                    onOpenSettings = { activeTab = AppTab.SETTINGS },
+                    modifier = Modifier.weight(1f)
+                )
+
                 AppTab.PLAYER -> PlayerScreen(
                     filePathInput = filePathInput,
                     hasCredentials = savedSettings.hasCredentials,

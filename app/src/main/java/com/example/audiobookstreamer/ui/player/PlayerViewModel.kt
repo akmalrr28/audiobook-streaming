@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
 import com.example.audiobookstreamer.player.PlayerUiState
@@ -56,6 +57,16 @@ class PlayerViewModel(
             settingsRepository.saveLastFilePath(path)
             val latestSettings = settingsRepository.settingsFlow.first()
             playerController.loadAndPlay(latestSettings, path)
+        }
+    }
+
+    fun openBook(item: WebDavItem) {
+        val displayPath = item.relativePath.ifBlank { item.url }
+        _filePathInput.value = displayPath
+        viewModelScope.launch {
+            settingsRepository.saveLastFilePath(displayPath)
+            val latestSettings = settingsRepository.settingsFlow.first()
+            playerController.loadAndPlay(latestSettings, item.url)
         }
     }
 
