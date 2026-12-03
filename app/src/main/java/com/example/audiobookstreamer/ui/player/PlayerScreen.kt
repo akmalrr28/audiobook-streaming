@@ -27,7 +27,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -205,10 +204,7 @@ fun PlayerScreen(
                 }
             }
 
-            StatusPill(
-                playerState = playerState,
-                bookCurrentMs = bookCurrentMs
-            )
+            StatusPill(playerState = playerState)
 
             val errorMsg = playerState.errorMessage
             if (errorMsg != null) {
@@ -251,9 +247,12 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            val bufferedFraction = activeWindow.fractionForBookPosition(playerState.bufferedPositionMs)
+
             Column(modifier = Modifier.fillMaxWidth()) {
-                Slider(
+                BufferedSeeker(
                     value = sliderValue,
+                    bufferedFraction = bufferedFraction,
                     onValueChange = { newValue ->
                         if (!isScrubbing) {
                             scrubWindow = liveWindow
@@ -474,26 +473,22 @@ private fun SkipIntervalButton(
 
 @Composable
 private fun StatusPill(
-    playerState: PlayerUiState,
-    bookCurrentMs: Long
+    playerState: PlayerUiState
 ) {
     val statusText = formatStatusLine(playerState)
-    val bufferedAheadMs = (playerState.bufferedPositionMs - bookCurrentMs).coerceAtLeast(0L)
-    val secondaryLine = when {
-        bufferedAheadMs > 0L && playerState.durationMs > 0L ->
-            "Buffered ahead: ${TimeFormatter.formatMs(bufferedAheadMs)}"
-        (playerState.status == PlaybackStatus.LOADING ||
+    val secondaryLine = if ((playerState.status == PlaybackStatus.LOADING ||
             playerState.status == PlaybackStatus.BUFFERING) &&
-            playerState.transferStats.totalBytesDownloaded > 0L -> {
-            val downloaded = FileSizeFormatter.format(playerState.transferStats.totalBytesDownloaded)
-            val speed = if (playerState.transferStats.bytesPerSecond > 0L) {
-                " • ${FileSizeFormatter.format(playerState.transferStats.bytesPerSecond)}/s"
-            } else {
-                ""
-            }
-            "Loading audio: $downloaded$speed"
+        playerState.transferStats.totalBytesDownloaded > 0L
+    ) {
+        val downloaded = FileSizeFormatter.format(playerState.transferStats.totalBytesDownloaded)
+        val speed = if (playerState.transferStats.bytesPerSecond > 0L) {
+            " • ${FileSizeFormatter.format(playerState.transferStats.bytesPerSecond)}/s"
+        } else {
+            ""
         }
-        else -> null
+        "Loading audio: $downloaded$speed"
+    } else {
+        null
     }
 
     Column(
