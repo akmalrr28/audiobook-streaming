@@ -181,7 +181,7 @@ fun PlayerScreen(
                     playerState.chapterLoadState == ChapterLoadState.UNAVAILABLE &&
                         playerState.activeBookTitle.isNotBlank() -> {
                         Text(
-                            text = "Tanpa daftar chapter (.chapters.json tidak tersedia)",
+                            text = "Tanpa daftar chapter (tidak ditemukan di .m4b maupun .chapters.json)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

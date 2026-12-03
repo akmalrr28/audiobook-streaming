@@ -9,9 +9,11 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import com.example.audiobookstreamer.data.model.BookChapter
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
 import com.example.audiobookstreamer.data.progress.ProgressRepository
@@ -62,6 +64,8 @@ class PlaybackSessionManager(
     private var lastNotifiedChapterIndex: Int? = null
     private var lastKnownPositionMs: Long = 0L
     private var serviceReconnectAttempt: Int = 0
+    private var sidecarLoaded: Boolean = false
+    private var embeddedChapters: List<com.example.audiobookstreamer.data.model.BookChapter> = emptyList()
 
     private val transferTracker = NetworkTransferTracker { stats ->
         stateStore.update { it.copy(transferStats = stats) }
@@ -163,6 +167,18 @@ class PlaybackSessionManager(
             }
         }
 
+        override fun onTracksChanged(tracks: Tracks) {
+            val durationMs = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                ?: stateStore.current.durationMs
+            val extracted = EmbeddedChapterExtractor.extractFromTracks(tracks, durationMs)
+            if (extracted.isNotEmpty()) {
+                embeddedChapters = extracted
+                if (!sidecarLoaded) {
+                    applyChapters(extracted)
+                }
+            }
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             stopPositionTicker()
             stopAutoSaveTicker()
@@ -244,6 +260,8 @@ class PlaybackSessionManager(
             lastNotifiedChapterIndex = null
             lastKnownPositionMs = 0L
             serviceReconnectAttempt = 0
+            sidecarLoaded = false
+            embeddedChapters = emptyList()
             transferTracker.reset()
 
             val savedProgress = progressRepository.getProgress(bookId)
@@ -327,6 +345,8 @@ class PlaybackSessionManager(
         activeBookId = null
         hasReachedReadyForCurrentBook = false
         lastNotifiedChapterIndex = null
+        sidecarLoaded = false
+        embeddedChapters = emptyList()
         mediaCacheManager.clearAllCache()
         stateStore.set(PlayerUiState())
         sessionPlayer.refreshChapterControls()
@@ -438,46 +458,61 @@ class PlaybackSessionManager(
             when (val result = chapterClient.fetchChapters(settings, bookUrl)) {
                 is ChapterFetchResult.Loaded -> {
                     val bookChapters = result.bookChapters
-                    stateStore.update { state ->
-                        val resolvedTitle = bookChapters.title.ifBlank { state.activeBookTitle }
-                        val resolvedDuration = if (state.durationMs > 0L) {
-                            state.durationMs
-                        } else {
-                            bookChapters.durationMs
-                        }
-                        val activeIdx = ChapterNavigator.findActiveChapterIndex(
-                            bookChapters.chapters,
-                            state.currentPositionMs
-                        )
-                        lastNotifiedChapterIndex = activeIdx
-                        state.copy(
-                            activeBookTitle = resolvedTitle,
-                            durationMs = resolvedDuration,
-                            chapterLoadState = if (bookChapters.chapters.isEmpty()) {
-                                ChapterLoadState.UNAVAILABLE
-                            } else {
-                                ChapterLoadState.LOADED
-                            },
+                    if (bookChapters.chapters.isNotEmpty()) {
+                        sidecarLoaded = true
+                        applyChapters(
                             chapters = bookChapters.chapters,
-                            activeChapterIndex = activeIdx
+                            titleOverride = bookChapters.title,
+                            durationOverrideMs = bookChapters.durationMs
+                        )
+                    } else {
+                        sidecarLoaded = false
+                        applyChapters(
+                            chapters = embeddedChapters,
+                            titleOverride = bookChapters.title,
+                            durationOverrideMs = bookChapters.durationMs
                         )
                     }
-                    sessionPlayer.refreshChapterControls()
                 }
                 ChapterFetchResult.NotFound,
                 ChapterFetchResult.Unavailable -> {
-                    lastNotifiedChapterIndex = null
-                    stateStore.update { state ->
-                        state.copy(
-                            chapterLoadState = ChapterLoadState.UNAVAILABLE,
-                            chapters = emptyList(),
-                            activeChapterIndex = null
-                        )
-                    }
-                    sessionPlayer.refreshChapterControls()
+                    applyChapters(embeddedChapters)
                 }
             }
         }
+    }
+
+    private fun applyChapters(
+        chapters: List<BookChapter>,
+        titleOverride: String = "",
+        durationOverrideMs: Long = 0L
+    ) {
+        stateStore.update { state ->
+            val resolvedTitle = titleOverride.ifBlank { state.activeBookTitle }
+            val resolvedDuration = if (state.durationMs > 0L) {
+                state.durationMs
+            } else {
+                durationOverrideMs.coerceAtLeast(0L)
+            }
+            val activeIdx = if (chapters.isEmpty()) {
+                null
+            } else {
+                ChapterNavigator.findActiveChapterIndex(chapters, state.currentPositionMs)
+            }
+            lastNotifiedChapterIndex = activeIdx
+            state.copy(
+                activeBookTitle = resolvedTitle,
+                durationMs = resolvedDuration,
+                chapterLoadState = if (chapters.isEmpty()) {
+                    ChapterLoadState.UNAVAILABLE
+                } else {
+                    ChapterLoadState.LOADED
+                },
+                chapters = chapters,
+                activeChapterIndex = activeIdx
+            )
+        }
+        sessionPlayer.refreshChapterControls()
     }
 
     private fun startPositionTicker() {
