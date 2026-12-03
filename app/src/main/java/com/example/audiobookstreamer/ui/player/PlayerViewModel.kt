@@ -109,6 +109,10 @@ class PlayerViewModel(
         playerController.nextChapter()
     }
 
+    fun setPlaybackSpeed(speed: Float) {
+        playerController.setPlaybackSpeed(speed)
+    }
+
     fun persistProgressNow() {
         playerController.persistProgressNow()
     }

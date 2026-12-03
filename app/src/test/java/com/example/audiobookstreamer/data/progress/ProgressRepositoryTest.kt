@@ -33,6 +33,11 @@ class ProgressRepositoryTest {
         override fun observeAll(): Flow<List<BookProgressEntity>> {
             return entries.map { it.values.toList() }
         }
+
+        override suspend fun updatePlaybackSpeed(bookId: String, speed: Float) {
+            val current = entries.value[bookId] ?: return
+            entries.value = entries.value + (bookId to current.copy(playbackSpeed = speed))
+        }
     }
 
     @Test
@@ -72,5 +77,21 @@ class ProgressRepositoryTest {
         val saved = repo.getProgress("https://example.com/a.m4b")
         assertEquals(0L, saved?.positionMs)
         assertEquals(0L, saved?.durationMs)
+    }
+
+    @Test
+    fun updatesPlaybackSpeedPerBookWithoutAlteringPosition() = runBlocking {
+        val repo = ProgressRepository(FakeBookProgressDao(), clockMs = { 5_000L })
+        val bookA = "https://example.com/a.m4b"
+        val bookB = "https://example.com/b.m4b"
+
+        repo.saveProgress(bookA, "Book A", "a.m4b", 90_000L, 500_000L, playbackSpeed = 1.0f)
+        repo.saveProgress(bookB, "Book B", "b.m4b", 12_000L, 500_000L, playbackSpeed = 1.0f)
+
+        repo.updatePlaybackSpeed(bookA, 1.75f)
+
+        assertEquals(1.75f, repo.getProgress(bookA)?.playbackSpeed ?: 0f, 0.001f)
+        assertEquals(90_000L, repo.getProgress(bookA)?.positionMs)
+        assertEquals(1.0f, repo.getProgress(bookB)?.playbackSpeed ?: 0f, 0.001f)
     }
 }

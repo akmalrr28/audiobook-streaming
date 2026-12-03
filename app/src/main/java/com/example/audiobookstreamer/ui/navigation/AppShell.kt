@@ -97,6 +97,7 @@ fun AppShell(
                     onSeekTo = playerViewModel::seekTo,
                     onPreviousChapter = playerViewModel::previousChapter,
                     onNextChapter = playerViewModel::nextChapter,
+                    onPlaybackSpeedChange = playerViewModel::setPlaybackSpeed,
                     onOpenSettings = { activeTab = AppTab.SETTINGS },
                     modifier = Modifier.weight(1f)
                 )

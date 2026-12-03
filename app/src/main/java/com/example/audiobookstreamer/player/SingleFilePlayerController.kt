@@ -5,6 +5,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
@@ -157,11 +158,15 @@ class SingleFilePlayerController(
                 savedPositionMs = savedProgress?.positionMs ?: 0L,
                 durationMs = savedProgress?.durationMs?.takeIf { it > 0L }
             )
-            activePlaybackSpeed = savedProgress?.playbackSpeed ?: 1.0f
+            val restoredSpeed = PlaybackSpeedConfig.clampAndSnap(
+                savedProgress?.playbackSpeed ?: PlaybackSpeedConfig.DEFAULT_SPEED
+            )
+            activePlaybackSpeed = restoredSpeed
 
             _uiState.update { state ->
                 state.copy(
                     activeBookTitle = savedProgress?.title?.takeIf { it.isNotBlank() } ?: displayTitle,
+                    playbackSpeed = restoredSpeed,
                     currentPositionMs = resumeMs,
                     durationMs = savedProgress?.durationMs?.coerceAtLeast(0L) ?: 0L
                 )
@@ -178,6 +183,7 @@ class SingleFilePlayerController(
             )
             player = newPlayer
             newPlayer.addListener(playerListener)
+            newPlayer.playbackParameters = PlaybackParameters(restoredSpeed, PITCH_NORMAL)
             newPlayer.setMediaItem(MediaItem.fromUri(bookId), resumeMs)
             newPlayer.prepare()
             newPlayer.playWhenReady = true
@@ -226,6 +232,35 @@ class SingleFilePlayerController(
         val state = _uiState.value
         val targetMs = ChapterNavigator.nextChapterStartMs(state.chapters, state.currentPositionMs) ?: return
         seekTo(targetMs)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val normalized = PlaybackSpeedConfig.clampAndSnap(speed)
+        activePlaybackSpeed = normalized
+        _uiState.update { it.copy(playbackSpeed = normalized) }
+        player?.playbackParameters = PlaybackParameters(normalized, PITCH_NORMAL)
+
+        val bookId = activeBookId ?: return
+        if (hasReachedReadyForCurrentBook) {
+            persistProgressNow()
+        } else {
+            scope.launch(NonCancellable) {
+                val existing = progressRepository.getProgress(bookId)
+                if (existing != null) {
+                    progressRepository.updatePlaybackSpeed(bookId, normalized)
+                } else {
+                    val snapshot = _uiState.value
+                    progressRepository.saveProgress(
+                        bookId = bookId,
+                        title = snapshot.activeBookTitle,
+                        relativePath = activeRelativePath,
+                        positionMs = snapshot.currentPositionMs,
+                        durationMs = snapshot.durationMs,
+                        playbackSpeed = normalized
+                    )
+                }
+            }
+        }
     }
 
     fun persistProgressNow(positionOverrideMs: Long? = null) {
@@ -385,5 +420,6 @@ class SingleFilePlayerController(
     private companion object {
         const val POSITION_POLL_INTERVAL_MS = 500L
         const val AUTO_SAVE_INTERVAL_MS = 5_000L
+        const val PITCH_NORMAL = 1.0f
     }
 }

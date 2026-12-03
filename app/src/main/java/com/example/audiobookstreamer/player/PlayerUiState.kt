@@ -30,6 +30,7 @@ data class PlayerUiState(
     val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val activeBookTitle: String = "",
+    val playbackSpeed: Float = PlaybackSpeedConfig.DEFAULT_SPEED,
     val rangeDiagnostics: RangeDiagnostics = RangeDiagnostics(),
     val chapterLoadState: ChapterLoadState = ChapterLoadState.NONE,
     val chapters: List<BookChapter> = emptyList(),

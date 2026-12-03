@@ -29,13 +29,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.player.ChapterLoadState
+import com.example.audiobookstreamer.player.PlaybackSpeedConfig
 import com.example.audiobookstreamer.player.PlaybackStatus
 import com.example.audiobookstreamer.player.PlayerUiState
 import com.example.audiobookstreamer.ui.common.TimeFormatter
 
 /**
  * Single-file WebDAV streaming screen with manual .m4b path input,
- * play/pause control, seek bar, current time / duration display, and optional chapters.
+ * play/pause control, seek bar, current time / duration display, chapters, and speed control.
  */
 @Composable
 fun PlayerScreen(
@@ -48,12 +49,14 @@ fun PlayerScreen(
     onSeekTo: (Long) -> Unit,
     onPreviousChapter: () -> Unit,
     onNextChapter: () -> Unit,
+    onPlaybackSpeedChange: (Float) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var showChapterSheet by remember { mutableStateOf(false) }
+    var showSpeedSheet by remember { mutableStateOf(false) }
 
     val durationMs = playerState.durationMs
     val currentMs = if (isScrubbing && durationMs > 0L) {
@@ -231,6 +234,14 @@ fun PlayerScreen(
                     )
                 }
 
+                OutlinedButton(
+                    onClick = { showSpeedSheet = true },
+                    enabled = playerState.activeBookTitle.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Kecepatan: ${PlaybackSpeedConfig.formatSpeed(playerState.playbackSpeed)}")
+                }
+
                 if (playerState.chapters.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -272,6 +283,14 @@ fun PlayerScreen(
                 showChapterSheet = false
             },
             onDismiss = { showChapterSheet = false }
+        )
+    }
+
+    if (showSpeedSheet) {
+        SpeedControlSheet(
+            currentSpeed = playerState.playbackSpeed,
+            onSpeedSelected = onPlaybackSpeedChange,
+            onDismiss = { showSpeedSheet = false }
         )
     }
 }

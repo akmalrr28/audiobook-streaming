@@ -42,4 +42,9 @@ class ProgressRepository(
             )
         )
     }
+
+    suspend fun updatePlaybackSpeed(bookId: String, playbackSpeed: Float) {
+        if (bookId.isBlank()) return
+        dao.updatePlaybackSpeed(bookId, playbackSpeed)
+    }
 }
