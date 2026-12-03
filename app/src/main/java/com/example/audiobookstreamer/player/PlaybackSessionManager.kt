@@ -219,7 +219,7 @@ class PlaybackSessionManager(
                     it.copy(
                         status = PlaybackStatus.ERROR,
                         isReconnecting = false,
-                        errorMessage = "Lengkapi URL WebDAV, username, dan password di menu Pengaturan dulu."
+                        errorMessage = "Add your WebDAV URL, username, and password in Settings first."
                     )
                 }
                 return@launch
@@ -230,7 +230,7 @@ class PlaybackSessionManager(
                     it.copy(
                         status = PlaybackStatus.ERROR,
                         isReconnecting = false,
-                        errorMessage = err.message ?: "URL file tidak valid."
+                        errorMessage = err.message ?: "That file URL isn't valid."
                     )
                 }
                 return@launch
@@ -402,7 +402,7 @@ class PlaybackSessionManager(
                     isPlaying = false,
                     isReconnecting = false,
                     reconnectAttempt = 0,
-                    errorMessage = "Koneksi terputus terlalu lama. Ketuk Muat & Putar untuk mencoba lagi."
+                    errorMessage = "Connection lost for too long. Tap Load & Play to try again."
                 )
             }
             return
@@ -618,13 +618,13 @@ class PlaybackSessionManager(
         val cause = error.cause
         if (cause is HttpDataSource.InvalidResponseCodeException) {
             return when (cause.responseCode) {
-                401 -> "Autentikasi gagal (HTTP 401). Periksa username atau App Password."
-                403 -> "Akses ditolak (HTTP 403)."
-                404 -> "File .m4b tidak ditemukan di server (HTTP 404)."
-                else -> "Server mengembalikan HTTP ${cause.responseCode}."
+                401 -> "Sign-in failed (HTTP 401). Check your username and password in Settings."
+                403 -> "Access denied for this file (HTTP 403)."
+                404 -> "Couldn't find this .m4b file on the server (HTTP 404)."
+                else -> "The server returned an error (HTTP ${cause.responseCode})."
             }
         }
-        return error.localizedMessage ?: "Gagal memutar audio (${error.errorCodeName})."
+        return error.localizedMessage ?: "Couldn't play audio (${error.errorCodeName})."
     }
 
     private companion object {

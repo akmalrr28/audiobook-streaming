@@ -10,24 +10,24 @@ object WebDavUrlResolver {
     fun resolveFileUrl(baseUrl: String, filePath: String): Result<HttpUrl> {
         val trimmedPath = filePath.trim()
         if (trimmedPath.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Path file .m4b tidak boleh kosong."))
+            return Result.failure(IllegalArgumentException("Enter an .m4b file path."))
         }
 
         if (trimmedPath.startsWith("http://", ignoreCase = true) ||
             trimmedPath.startsWith("https://", ignoreCase = true)
         ) {
             val directUrl = trimmedPath.toHttpUrlOrNull()
-                ?: return Result.failure(IllegalArgumentException("URL file tidak valid."))
+                ?: return Result.failure(IllegalArgumentException("That file URL isn't valid."))
             return Result.success(directUrl)
         }
 
         val parsedBase = baseUrl.trim().toHttpUrlOrNull()
-            ?: return Result.failure(IllegalArgumentException("URL WebDAV tidak valid."))
+            ?: return Result.failure(IllegalArgumentException("Your WebDAV URL isn't valid."))
 
         val builder = parsedBase.newBuilder()
         val segments = trimmedPath.trim('/').split('/').filter { it.isNotEmpty() }
         if (segments.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Path file .m4b tidak boleh kosong."))
+            return Result.failure(IllegalArgumentException("Enter an .m4b file path."))
         }
         for (segment in segments) {
             builder.addPathSegment(segment)

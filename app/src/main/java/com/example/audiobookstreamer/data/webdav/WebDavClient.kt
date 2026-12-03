@@ -16,15 +16,15 @@ import java.io.IOException
  * Typed outcomes for WebDAV directory listing errors.
  */
 sealed class WebDavException(message: String, cause: Throwable? = null) : Exception(message, cause) {
-    class Unauthorized : WebDavException("Autentikasi gagal (HTTP 401). Periksa username atau App Password.")
-    class Forbidden : WebDavException("Akses ke folder ini ditolak (HTTP 403).")
-    class NotFound : WebDavException("Folder tidak ditemukan di server (HTTP 404).")
+    class Unauthorized : WebDavException("Sign-in failed (HTTP 401). Check your username and password in Settings.")
+    class Forbidden : WebDavException("Access denied for this folder (HTTP 403).")
+    class NotFound : WebDavException("Folder not found on the server (HTTP 404).")
     class Network(cause: IOException) : WebDavException(
-        "Tidak dapat terhubung ke jaringan atau server WebDAV. Periksa koneksi internet Anda.",
+        "Can't reach the WebDAV server. Check your internet connection and try again.",
         cause
     )
     class InvalidConfig(message: String) : WebDavException(message)
-    class Server(code: Int) : WebDavException("Server WebDAV mengembalikan status HTTP $code.")
+    class Server(code: Int) : WebDavException("The WebDAV server returned an error (HTTP $code).")
 }
 
 /**
@@ -40,17 +40,17 @@ class WebDavClient(
     ): Result<List<WebDavItem>> = withContext(Dispatchers.IO) {
         if (!settings.hasCredentials) {
             return@withContext Result.failure(
-                WebDavException.InvalidConfig("Lengkapi URL WebDAV, username, dan password di Pengaturan dulu.")
+                WebDavException.InvalidConfig("Add your WebDAV URL, username, and password in Settings first.")
             )
         }
 
         val baseUrl = WebDavUrlResolver.normalizeDirectoryUrl(settings.baseUrl)
             ?: return@withContext Result.failure(
-                WebDavException.InvalidConfig("URL WebDAV di Pengaturan tidak valid.")
+                WebDavException.InvalidConfig("Your WebDAV URL in Settings isn't valid.")
             )
         val targetUrl = WebDavUrlResolver.normalizeDirectoryUrl(directoryUrl)
             ?: return@withContext Result.failure(
-                WebDavException.InvalidConfig("URL folder tidak valid.")
+                WebDavException.InvalidConfig("This folder URL isn't valid.")
             )
 
         val client = baseOkHttpClient.newBuilder()
@@ -93,7 +93,7 @@ class WebDavClient(
             Result.failure(WebDavException.Network(e))
         } catch (e: Exception) {
             Log.w(TAG, "PROPFIND parse/unexpected error: ${e.javaClass.simpleName}")
-            Result.failure(WebDavException.InvalidConfig("Gagal membaca daftar folder dari server."))
+            Result.failure(WebDavException.InvalidConfig("Couldn't read the folder list from the server."))
         }
     }
 

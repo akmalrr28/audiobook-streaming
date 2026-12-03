@@ -53,7 +53,7 @@ fun SpeedControlSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Kecepatan Pemutaran",
+                    text = "Playback speed",
                     style = MaterialTheme.typography.titleMedium
                 )
                 Text(
@@ -113,7 +113,7 @@ fun SpeedControlSheet(
             }
 
             Text(
-                text = "Nada suara tetap terjaga dan kecepatan tersimpan otomatis per buku.",
+                text = "Keeps natural pitch and saves automatically for each book.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -84,7 +84,7 @@ class SettingsViewModel(
         viewModelScope.launch {
             settingsRepository.saveMaxCacheSizeMb(sizeMb)
             _formState.update {
-                it.copy(cacheFeedbackMessage = "Batas cache disimpan: $sizeMb MB.")
+                it.copy(cacheFeedbackMessage = "Cache limit saved ($sizeMb MB).")
             }
         }
     }
@@ -108,14 +108,14 @@ class SettingsViewModel(
                 _formState.update {
                     it.copy(
                         isClearingCache = false,
-                        cacheFeedbackMessage = "Cache berhasil dibersihkan."
+                        cacheFeedbackMessage = "Cache cleared."
                     )
                 }
             } catch (e: Exception) {
                 _formState.update {
                     it.copy(
                         isClearingCache = false,
-                        cacheFeedbackMessage = "Gagal menghapus cache: ${e.localizedMessage ?: "error"}"
+                        cacheFeedbackMessage = "Couldn't clear cache: ${e.localizedMessage ?: "unknown error"}"
                     )
                 }
             }
@@ -130,7 +130,7 @@ class SettingsViewModel(
         ) {
             _formState.update {
                 it.copy(
-                    feedbackMessage = "URL WebDAV harus diawali https:// atau http://",
+                    feedbackMessage = "WebDAV URL must start with https:// or http://.",
                     isError = true
                 )
             }
@@ -139,7 +139,7 @@ class SettingsViewModel(
         if (current.username.isBlank() || current.password.isBlank()) {
             _formState.update {
                 it.copy(
-                    feedbackMessage = "Username dan password tidak boleh kosong.",
+                    feedbackMessage = "Enter both your username and password.",
                     isError = true
                 )
             }
@@ -159,7 +159,7 @@ class SettingsViewModel(
                     it.copy(
                         baseUrl = trimmedUrl,
                         isSaving = false,
-                        feedbackMessage = "Kredensial & pengaturan tersimpan terenkripsi.",
+                        feedbackMessage = "Settings saved securely.",
                         isError = false
                     )
                 }
@@ -167,7 +167,7 @@ class SettingsViewModel(
                 _formState.update {
                     it.copy(
                         isSaving = false,
-                        feedbackMessage = "Gagal menyimpan pengaturan: ${e.localizedMessage ?: "error"}",
+                        feedbackMessage = "Couldn't save settings: ${e.localizedMessage ?: "unknown error"}",
                         isError = true
                     )
                 }

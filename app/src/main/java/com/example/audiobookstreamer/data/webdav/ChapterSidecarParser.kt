@@ -12,7 +12,7 @@ object ChapterSidecarParser {
 
     fun parse(jsonText: String): Result<BookChapters> {
         if (jsonText.isBlank()) {
-            return Result.failure(IllegalArgumentException("File sidecar chapter kosong."))
+            return Result.failure(IllegalArgumentException("Chapter sidecar file is empty."))
         }
 
         return try {
@@ -53,7 +53,7 @@ object ChapterSidecarParser {
                 )
             )
         } catch (e: JSONException) {
-            Result.failure(IllegalArgumentException("Format JSON sidecar chapter tidak valid.", e))
+            Result.failure(IllegalArgumentException("Invalid chapter sidecar JSON format.", e))
         }
     }
 }

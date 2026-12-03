@@ -32,5 +32,5 @@ data class LibraryUiState(
         get() = breadcrumbs.size > 1
 
     val currentPathLabel: String
-        get() = if (breadcrumbs.isEmpty()) "Pustaka" else breadcrumbs.joinToString(" / ") { it.name }
+        get() = if (breadcrumbs.isEmpty()) "Library" else breadcrumbs.joinToString(" / ") { it.name }
 }

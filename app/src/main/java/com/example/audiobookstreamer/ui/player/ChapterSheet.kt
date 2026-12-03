@@ -56,7 +56,7 @@ fun ChapterSheet(
                 .padding(horizontal = 16.dp)
         ) {
             Text(
-                text = "Daftar Chapter (${chapters.size})",
+                text = "Chapters (${chapters.size})",
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(bottom = 12.dp)
             )
@@ -107,7 +107,7 @@ fun ChapterSheet(
                                 )
                                 if (isActive) {
                                     Text(
-                                        text = "Sedang diputar",
+                                        text = "Playing now",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )

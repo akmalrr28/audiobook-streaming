@@ -89,7 +89,7 @@ fun LibraryScreen(
                     ) {
                         CircularProgressIndicator()
                         Text(
-                            text = "Memuat daftar folder...",
+                            text = "Loading folder...",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
@@ -199,7 +199,7 @@ private fun LastPlayedCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "Terakhir diputar",
+                        text = "Continue listening",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -222,7 +222,7 @@ private fun LastPlayedCard(
                     )
                 }
                 Button(onClick = onResume) {
-                    Text("Lanjutkan")
+                    Text("Resume")
                 }
             }
 
@@ -257,7 +257,7 @@ private fun LibraryHeaderBar(
         ) {
             if (canNavigateUp) {
                 OutlinedButton(onClick = onNavigateUp) {
-                    Text("Naik")
+                    Text("Up")
                 }
             }
             Text(
@@ -271,7 +271,7 @@ private fun LibraryHeaderBar(
                 onClick = onRefresh,
                 enabled = !isLoading
             ) {
-                Text("Muat Ulang")
+                Text("Refresh")
             }
         }
     }
@@ -341,9 +341,9 @@ private fun WebDavItemRow(
                                     progress.positionMs,
                                     progress.durationMs
                                 ) * 100).toInt()
-                                add("Progres $posText ($pct%)")
+                                add("$posText ($pct%)")
                             } else {
-                                add("Progres $posText")
+                                add(posText)
                             }
                         }
                     }
@@ -406,12 +406,12 @@ private fun LibraryErrorState(
                         errorType == LibraryErrorType.UNAUTHORIZED
                     ) {
                         Button(onClick = onOpenSettings) {
-                            Text("Buka Pengaturan")
+                            Text("Open Settings")
                         }
                     }
                     if (errorType != LibraryErrorType.MISSING_CREDENTIALS) {
                         OutlinedButton(onClick = onRetry) {
-                            Text("Coba Lagi")
+                            Text("Try again")
                         }
                     }
                 }
@@ -434,16 +434,16 @@ private fun LibraryEmptyState(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Folder ini kosong",
+                text = "No audiobooks here",
                 style = MaterialTheme.typography.titleMedium
             )
             Text(
-                text = "Tidak ada sub-folder atau file .m4b di folder ini.",
+                text = "This folder has no subfolders or .m4b files.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             OutlinedButton(onClick = onRefresh) {
-                Text("Muat Ulang")
+                Text("Refresh")
             }
         }
     }

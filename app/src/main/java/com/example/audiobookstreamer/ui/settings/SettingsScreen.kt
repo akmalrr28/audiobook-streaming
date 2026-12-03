@@ -57,11 +57,11 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            text = "Koneksi WebDAV",
+            text = "WebDAV Connection",
             style = MaterialTheme.typography.titleLarge
         )
         Text(
-            text = "Password disimpan terenkripsi menggunakan Android Keystore.",
+            text = "Your password is encrypted on this device with Android Keystore.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -69,7 +69,7 @@ fun SettingsScreen(
         OutlinedTextField(
             value = formState.baseUrl,
             onValueChange = onBaseUrlChange,
-            label = { Text("URL WebDAV") },
+            label = { Text("WebDAV URL") },
             placeholder = { Text("https://app.koofr.net/dav/Koofr/") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -79,7 +79,7 @@ fun SettingsScreen(
         OutlinedTextField(
             value = formState.username,
             onValueChange = onUsernameChange,
-            label = { Text("Username / Email") },
+            label = { Text("Username or email") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             modifier = Modifier.fillMaxWidth()
@@ -88,7 +88,7 @@ fun SettingsScreen(
         OutlinedTextField(
             value = formState.password,
             onValueChange = onPasswordChange,
-            label = { Text("App Password") },
+            label = { Text("Password or app password") },
             singleLine = true,
             visualTransformation = if (passwordVisible) {
                 VisualTransformation.None
@@ -98,7 +98,7 @@ fun SettingsScreen(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             trailingIcon = {
                 TextButton(onClick = { passwordVisible = !passwordVisible }) {
-                    Text(if (passwordVisible) "Sembunyikan" else "Lihat")
+                    Text(if (passwordVisible) "Hide" else "Show")
                 }
             },
             modifier = Modifier.fillMaxWidth()
@@ -109,7 +109,7 @@ fun SettingsScreen(
             enabled = !formState.isSaving,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(if (formState.isSaving) "Menyimpan..." else "Simpan Pengaturan")
+            Text(if (formState.isSaving) "Saving..." else "Save Settings")
         }
 
         val feedback = formState.feedbackMessage
@@ -133,11 +133,11 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Cache Penyimpanan Terbatas",
+                    text = "Storage Cache",
                     style = MaterialTheme.typography.titleMedium
                 )
                 Text(
-                    text = "Disimpan di folder cache internal aplikasi dengan eviksi otomatis LRU (tidak mengunduh seluruh file).",
+                    text = "Stores recently streamed audio in app cache and automatically clears older data to stay within your limit.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -148,7 +148,7 @@ fun SettingsScreen(
                     FileSizeFormatter.format(formState.currentCacheBytes)
                 }
                 Text(
-                    text = "Ukuran cache saat ini: $usedLabel / ${formState.maxCacheSizeMb} MB",
+                    text = "Cache used: $usedLabel of ${formState.maxCacheSizeMb} MB",
                     style = MaterialTheme.typography.bodyMedium
                 )
 
@@ -158,7 +158,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Batas maksimum",
+                        text = "Cache limit",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text(
@@ -184,7 +184,7 @@ fun SettingsScreen(
                     enabled = !formState.isClearingCache,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(if (formState.isClearingCache) "Menghapus cache..." else "Hapus cache")
+                    Text(if (formState.isClearingCache) "Clearing cache..." else "Clear Cache")
                 }
 
                 val cacheMsg = formState.cacheFeedbackMessage

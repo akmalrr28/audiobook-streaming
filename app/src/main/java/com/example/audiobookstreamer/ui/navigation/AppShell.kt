@@ -25,9 +25,9 @@ import com.example.audiobookstreamer.ui.settings.SettingsScreen
 import com.example.audiobookstreamer.ui.settings.SettingsViewModel
 
 private enum class AppTab(val label: String) {
-    LIBRARY("Pustaka"),
-    PLAYER("Pemutar"),
-    SETTINGS("Pengaturan")
+    LIBRARY("Library"),
+    PLAYER("Player"),
+    SETTINGS("Settings")
 }
 
 /**

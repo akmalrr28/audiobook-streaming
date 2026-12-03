@@ -104,7 +104,7 @@ class LibraryViewModel(
                     breadcrumbs = emptyList(),
                     items = emptyList(),
                     isLoading = false,
-                    errorMessage = "Lengkapi URL WebDAV, username, dan App Password di Pengaturan untuk melihat pustaka.",
+                    errorMessage = "Add your WebDAV URL, username, and password in Settings to browse your library.",
                     errorType = LibraryErrorType.MISSING_CREDENTIALS
                 )
             }
@@ -119,7 +119,7 @@ class LibraryViewModel(
                     breadcrumbs = emptyList(),
                     items = emptyList(),
                     isLoading = false,
-                    errorMessage = "URL WebDAV tidak valid. Periksa pengaturan koneksi.",
+                    errorMessage = "Your WebDAV URL isn't valid. Check it in Settings.",
                     errorType = LibraryErrorType.OTHER
                 )
             }
@@ -128,7 +128,7 @@ class LibraryViewModel(
 
         _uiState.update { state ->
             state.copy(
-                breadcrumbs = listOf(FolderBreadcrumb(name = "Pustaka", url = normalizedRoot)),
+                breadcrumbs = listOf(FolderBreadcrumb(name = "Library", url = normalizedRoot)),
                 items = emptyList(),
                 isLoading = true,
                 errorMessage = null,
@@ -180,7 +180,7 @@ class LibraryViewModel(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = throwable.message ?: "Gagal memuat isi folder.",
+                            errorMessage = throwable.message ?: "Couldn't load this folder. Try again.",
                             errorType = type
                         )
                     }

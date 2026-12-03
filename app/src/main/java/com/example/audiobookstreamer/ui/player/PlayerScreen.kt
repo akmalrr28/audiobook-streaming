@@ -113,15 +113,15 @@ fun PlayerScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Kredensial WebDAV belum diisi",
+                        text = "Connect your WebDAV server",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = "Isi URL WebDAV, username, dan password terlebih dahulu di menu Pengaturan.",
+                        text = "Add your WebDAV URL, username, and password in Settings to start streaming.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     OutlinedButton(onClick = onOpenSettings) {
-                        Text("Buka Pengaturan")
+                        Text("Open Settings")
                     }
                 }
             }
@@ -130,9 +130,9 @@ fun PlayerScreen(
         OutlinedTextField(
             value = filePathInput,
             onValueChange = onFilePathChange,
-            label = { Text("Path file .m4b di WebDAV") },
-            placeholder = { Text("Audiobooks/judul-buku.m4b") },
-            supportingText = { Text("Relatif terhadap URL WebDAV (atau URL penuh).") },
+            label = { Text("WebDAV file path (.m4b)") },
+            placeholder = { Text("Audiobooks/book-title.m4b") },
+            supportingText = { Text("Relative to your WebDAV URL, or a full URL.") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -142,7 +142,7 @@ fun PlayerScreen(
             enabled = filePathInput.isNotBlank(),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Muat & Putar")
+            Text("Load & Play")
         }
 
         if (playerState.status == PlaybackStatus.IDLE &&
@@ -155,7 +155,7 @@ fun PlayerScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Lanjutkan: ${lastPlayedBook.title} (${TimeFormatter.formatMs(lastPlayedBook.positionMs)})",
+                    text = "Resume: ${lastPlayedBook.title} (${TimeFormatter.formatMs(lastPlayedBook.positionMs)})",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -170,7 +170,7 @@ fun PlayerScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = playerState.activeBookTitle.ifBlank { "Belum ada buku dimuat" },
+                    text = playerState.activeBookTitle.ifBlank { "No book loaded" },
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -181,7 +181,7 @@ fun PlayerScreen(
                     activeChapter != null -> {
                         val idx = (playerState.activeChapterIndex ?: 0) + 1
                         Text(
-                            text = "Bab $idx/${playerState.chapters.size}: ${activeChapter.title}",
+                            text = "Chapter $idx/${playerState.chapters.size}: ${activeChapter.title}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 2,
@@ -190,7 +190,7 @@ fun PlayerScreen(
                     }
                     playerState.chapterLoadState == ChapterLoadState.LOADING -> {
                         Text(
-                            text = "Memuat daftar chapter...",
+                            text = "Loading chapters...",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -198,7 +198,7 @@ fun PlayerScreen(
                     playerState.chapterLoadState == ChapterLoadState.UNAVAILABLE &&
                         playerState.activeBookTitle.isNotBlank() -> {
                         Text(
-                            text = "Tanpa daftar chapter (tidak ditemukan di .m4b maupun .chapters.json)",
+                            text = "No chapters found in this book",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -219,7 +219,7 @@ fun PlayerScreen(
                 val bufferedAheadMs = (playerState.bufferedPositionMs - bookCurrentMs).coerceAtLeast(0L)
                 if (bufferedAheadMs > 0L && playerState.durationMs > 0L) {
                     Text(
-                        text = "Buffer ke depan: ${TimeFormatter.formatMs(bufferedAheadMs)}",
+                        text = "Buffered ahead: ${TimeFormatter.formatMs(bufferedAheadMs)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -234,7 +234,7 @@ fun PlayerScreen(
                         ""
                     }
                     Text(
-                        text = "Mengunduh data awal: $downloadedText$speedText",
+                        text = "Loading audio: $downloadedText$speedText",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -308,7 +308,7 @@ fun PlayerScreen(
                     Text(
                         when {
                             playerState.isPlaying -> "Pause"
-                            playerState.status == PlaybackStatus.ENDED -> "Putar Ulang"
+                            playerState.status == PlaybackStatus.ENDED -> "Replay"
                             else -> "Play"
                         }
                     )
@@ -319,7 +319,7 @@ fun PlayerScreen(
                     enabled = playerState.activeBookTitle.isNotBlank(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Kecepatan: ${PlaybackSpeedConfig.formatSpeed(playerState.playbackSpeed)}")
+                    Text("Speed: ${PlaybackSpeedConfig.formatSpeed(playerState.playbackSpeed)}")
                 }
 
                 if (playerState.chapters.isNotEmpty()) {
@@ -332,14 +332,14 @@ fun PlayerScreen(
                             enabled = playerState.hasPreviousChapter,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Bab Sebelumnya", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Prev chapter", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = onNextChapter,
                             enabled = playerState.hasNextChapter,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Bab Berikutnya", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Next chapter", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
 
@@ -347,7 +347,7 @@ fun PlayerScreen(
                         onClick = { showChapterSheet = true },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Daftar Chapter (${playerState.chapters.size})")
+                        Text("Chapters (${playerState.chapters.size})")
                     }
                 }
             }
@@ -378,24 +378,24 @@ fun PlayerScreen(
 private fun formatStatusLine(state: PlayerUiState): String {
     val baseStatus = when {
         state.status == PlaybackStatus.RECONNECTING ->
-            "Menyambung kembali (percobaan #${state.reconnectAttempt.coerceAtLeast(1)})..."
+            "Reconnecting (attempt #${state.reconnectAttempt.coerceAtLeast(1)})..."
         state.isReconnecting && state.isPlaying ->
-            "Memutar dari buffer • Menyambung kembali..."
+            "Playing from buffer • Reconnecting..."
         state.isReconnecting ->
-            "Menyambung kembali..."
+            "Reconnecting..."
         else -> when (state.status) {
-            PlaybackStatus.IDLE -> "Siap memuat file"
-            PlaybackStatus.LOADING -> "Menghubungkan ke server..."
+            PlaybackStatus.IDLE -> "Ready to play"
+            PlaybackStatus.LOADING -> "Connecting..."
             PlaybackStatus.BUFFERING -> "Buffering..."
-            PlaybackStatus.READY -> if (state.isPlaying) "Sedang memutar" else "Dijeda"
-            PlaybackStatus.RECONNECTING -> "Menyambung kembali..."
-            PlaybackStatus.ENDED -> "Selesai"
-            PlaybackStatus.ERROR -> "Terjadi kesalahan"
+            PlaybackStatus.READY -> if (state.isPlaying) "Playing" else "Paused"
+            PlaybackStatus.RECONNECTING -> "Reconnecting..."
+            PlaybackStatus.ENDED -> "Finished"
+            PlaybackStatus.ERROR -> "Playback error"
         }
     }
     val rangeTag = when {
-        state.rangeDiagnostics.hasSeen206 -> "HTTP 206 Range OK (${state.rangeDiagnostics.requestCount} req)"
-        state.rangeDiagnostics.isRangeSupported -> "Range didukung (HTTP ${state.rangeDiagnostics.lastHttpCode ?: "-"})"
+        state.rangeDiagnostics.hasSeen206 -> "HTTP 206 Range (${state.rangeDiagnostics.requestCount} req)"
+        state.rangeDiagnostics.isRangeSupported -> "Range supported (HTTP ${state.rangeDiagnostics.lastHttpCode ?: "-"})"
         state.rangeDiagnostics.lastHttpCode != null -> "HTTP ${state.rangeDiagnostics.lastHttpCode}"
         else -> null
     }
