@@ -32,7 +32,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private val settingsViewModel by viewModels<SettingsViewModel> {
-        SettingsViewModel.Factory(app.settingsRepository, app.mediaCacheManager)
+        SettingsViewModel.Factory(
+            app.settingsRepository,
+            app.mediaCacheManager,
+            app.webDavClient
+        )
     }
 
     private val playerViewModel by viewModels<PlayerViewModel> {
@@ -51,16 +55,18 @@ class MainActivity : ComponentActivity() {
         // Playback works even if notification permission is denied; system simply hides notifications on Android 13+.
     }
 
+    private var hasPromptedNotificationPermission = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        requestNotificationPermissionIfNeeded()
         setContent {
             AudiobookStreamerTheme {
                 AppShell(
                     libraryViewModel = libraryViewModel,
                     playerViewModel = playerViewModel,
-                    settingsViewModel = settingsViewModel
+                    settingsViewModel = settingsViewModel,
+                    onPlaybackInitiated = ::requestNotificationPermissionIfNeeded
                 )
             }
         }
@@ -72,6 +78,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestNotificationPermissionIfNeeded() {
+        if (hasPromptedNotificationPermission) return
+        hasPromptedNotificationPermission = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 this,

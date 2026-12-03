@@ -105,16 +105,26 @@ fun ChapterSheet(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val chapterDurationMs = (chapter.endMs - chapter.startMs).coerceAtLeast(0L)
                                 if (isActive) {
                                     Text(
                                         text = "Playing now",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
+                                } else if (chapterDurationMs > 0L) {
+                                    Text(
+                                        text = "Starts ${TimeFormatter.formatMs(chapter.startMs)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
+                            val rightTimeMs = (chapter.endMs - chapter.startMs)
+                                .takeIf { it > 0L }
+                                ?: chapter.startMs
                             Text(
-                                text = TimeFormatter.formatMs(chapter.startMs),
+                                text = TimeFormatter.formatMs(rightTimeMs),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (isActive) {
                                     MaterialTheme.colorScheme.onPrimaryContainer

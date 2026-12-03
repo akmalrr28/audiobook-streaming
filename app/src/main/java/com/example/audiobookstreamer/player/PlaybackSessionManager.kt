@@ -21,6 +21,7 @@ import com.example.audiobookstreamer.data.progress.ResumePositionCalculator
 import com.example.audiobookstreamer.data.webdav.ChapterClient
 import com.example.audiobookstreamer.data.webdav.ChapterFetchResult
 import com.example.audiobookstreamer.data.webdav.WebDavUrlResolver
+import com.example.audiobookstreamer.ui.common.BookTitleFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -402,7 +403,7 @@ class PlaybackSessionManager(
                     isPlaying = false,
                     isReconnecting = false,
                     reconnectAttempt = 0,
-                    errorMessage = "Connection lost for too long. Tap Load & Play to try again."
+                    errorMessage = "Connection lost for too long. Tap Retry to reconnect."
                 )
             }
             return
@@ -609,7 +610,7 @@ class PlaybackSessionManager(
         if (snapshot.activeBookTitle.isBlank()) return null
         val chapterTitle = snapshot.activeChapter?.title
         return MediaMetadata.Builder()
-            .setTitle(snapshot.activeBookTitle)
+            .setTitle(BookTitleFormatter.format(snapshot.activeBookTitle))
             .setArtist(chapterTitle ?: "Audiobook")
             .build()
     }

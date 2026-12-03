@@ -3,25 +3,34 @@ package com.example.audiobookstreamer.ui.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,10 +39,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.player.CacheConfig
+import com.example.audiobookstreamer.ui.common.AppIcons
 import com.example.audiobookstreamer.ui.common.FileSizeFormatter
 
 /**
- * Settings screen for WebDAV credentials and bounded disk cache configuration.
+ * Settings screen for WebDAV credentials with inline connection testing,
+ * setup guidance, and confirmed disk cache controls.
  */
 @Composable
 fun SettingsScreen(
@@ -41,6 +52,7 @@ fun SettingsScreen(
     onBaseUrlChange: (String) -> Unit,
     onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
+    onTestConnectionClick: () -> Unit,
     onSaveClick: () -> Unit,
     onMaxCacheSizeChange: (Int) -> Unit,
     onMaxCacheSizeCommitted: () -> Unit,
@@ -48,6 +60,14 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     var passwordVisible by remember { mutableStateOf(false) }
+    var showSetupHelp by rememberSaveable { mutableStateOf(false) }
+    var showClearCacheDialog by remember { mutableStateOf(false) }
+
+    val usedLabel = if (formState.currentCacheBytes == 0L) {
+        "0 B"
+    } else {
+        FileSizeFormatter.format(formState.currentCacheBytes)
+    }
 
     Column(
         modifier = modifier
@@ -104,30 +124,94 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
-        Button(
-            onClick = onSaveClick,
-            enabled = !formState.isSaving,
-            modifier = Modifier.fillMaxWidth()
+        TextButton(
+            onClick = { showSetupHelp = !showSetupHelp },
+            modifier = Modifier.align(Alignment.Start)
         ) {
-            Text(if (formState.isSaving) "Saving..." else "Save Settings")
+            Text(
+                if (showSetupHelp) "Hide setup tips" else "Need help with Koofr or Nextcloud?"
+            )
+        }
+
+        if (showSetupHelp) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Koofr: Use https://app.koofr.net/dav/Koofr/ and create an App Password under Preferences → Password → App passwords.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Nextcloud: Copy your WebDAV URL from Files → Settings and generate an App Password in Security → Devices & sessions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
+                onClick = onTestConnectionClick,
+                enabled = !formState.isTestingConnection && !formState.isSaving,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(if (formState.isTestingConnection) "Testing..." else "Test Connection")
+            }
+
+            Button(
+                onClick = onSaveClick,
+                enabled = !formState.isSaving && !formState.isTestingConnection,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(if (formState.isSaving) "Saving..." else "Save Settings")
+            }
         }
 
         val feedback = formState.feedbackMessage
         if (feedback != null) {
-            Text(
-                text = feedback,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (formState.isError) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.primary
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!formState.isError) {
+                    Icon(
+                        imageVector = AppIcons.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
-            )
+                Text(
+                    text = feedback,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (formState.isError) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                )
+            }
         }
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -142,11 +226,6 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                val usedLabel = if (formState.currentCacheBytes == 0L) {
-                    "0 B"
-                } else {
-                    FileSizeFormatter.format(formState.currentCacheBytes)
-                }
                 Text(
                     text = "Cache used: $usedLabel of ${formState.maxCacheSizeMb} MB",
                     style = MaterialTheme.typography.bodyMedium
@@ -179,8 +258,14 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                Text(
+                    text = "New limits apply when playback is idle or on your next book.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
                 OutlinedButton(
-                    onClick = onClearCacheClick,
+                    onClick = { showClearCacheDialog = true },
                     enabled = !formState.isClearingCache,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -197,5 +282,37 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showClearCacheDialog) {
+        val consequenceText = if (formState.currentCacheBytes > 0L) {
+            "This deletes $usedLabel of cached audio and stops active playback. Books will stream from your server again."
+        } else {
+            "This stops active playback and resets the local audio cache."
+        }
+        AlertDialog(
+            onDismissRequest = { showClearCacheDialog = false },
+            title = { Text("Clear cached audio?") },
+            text = { Text(consequenceText) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearCacheDialog = false
+                        onClearCacheClick()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Clear Cache")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearCacheDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

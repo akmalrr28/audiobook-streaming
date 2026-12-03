@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
+import com.example.audiobookstreamer.data.webdav.WebDavClient
 import com.example.audiobookstreamer.player.CacheConfig
 import com.example.audiobookstreamer.player.MediaCacheManager
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +27,7 @@ data class SettingsFormState(
     val maxCacheSizeMb: Int = CacheConfig.DEFAULT_CACHE_MB,
     val currentCacheBytes: Long = 0L,
     val isSaving: Boolean = false,
+    val isTestingConnection: Boolean = false,
     val isClearingCache: Boolean = false,
     val feedbackMessage: String? = null,
     val cacheFeedbackMessage: String? = null,
@@ -37,7 +39,8 @@ data class SettingsFormState(
  */
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
-    private val mediaCacheManager: MediaCacheManager
+    private val mediaCacheManager: MediaCacheManager,
+    private val webDavClient: WebDavClient
 ) : ViewModel() {
 
     private val _formState = MutableStateFlow(SettingsFormState())
@@ -122,29 +125,55 @@ class SettingsViewModel(
         }
     }
 
+    fun testConnection() {
+        val current = _formState.value
+        val trimmedUrl = current.baseUrl.trim()
+        if (!validateInputs(trimmedUrl, current.username, current.password)) return
+
+        viewModelScope.launch {
+            _formState.update {
+                it.copy(
+                    isTestingConnection = true,
+                    feedbackMessage = null,
+                    isError = false
+                )
+            }
+            val candidate = WebDavSettings(
+                baseUrl = trimmedUrl,
+                username = current.username,
+                password = current.password,
+                maxCacheSizeMb = current.maxCacheSizeMb
+            )
+            val result = webDavClient.listDirectory(settings = candidate, directoryUrl = trimmedUrl)
+            result.fold(
+                onSuccess = { items ->
+                    val countLabel = if (items.size == 1) "1 item" else "${items.size} items"
+                    _formState.update {
+                        it.copy(
+                            baseUrl = trimmedUrl,
+                            isTestingConnection = false,
+                            feedbackMessage = "Connection works. Found $countLabel in this folder.",
+                            isError = false
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _formState.update {
+                        it.copy(
+                            isTestingConnection = false,
+                            feedbackMessage = err.message ?: "Couldn't reach the WebDAV server.",
+                            isError = true
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     fun saveSettings() {
         val current = _formState.value
         val trimmedUrl = current.baseUrl.trim()
-        if (!trimmedUrl.startsWith("https://", ignoreCase = true) &&
-            !trimmedUrl.startsWith("http://", ignoreCase = true)
-        ) {
-            _formState.update {
-                it.copy(
-                    feedbackMessage = "WebDAV URL must start with https:// or http://.",
-                    isError = true
-                )
-            }
-            return
-        }
-        if (current.username.isBlank() || current.password.isBlank()) {
-            _formState.update {
-                it.copy(
-                    feedbackMessage = "Enter both your username and password.",
-                    isError = true
-                )
-            }
-            return
-        }
+        if (!validateInputs(trimmedUrl, current.username, current.password)) return
 
         viewModelScope.launch {
             _formState.update { it.copy(isSaving = true, feedbackMessage = null, isError = false) }
@@ -175,13 +204,38 @@ class SettingsViewModel(
         }
     }
 
+    private fun validateInputs(trimmedUrl: String, username: String, password: String): Boolean {
+        if (!trimmedUrl.startsWith("https://", ignoreCase = true) &&
+            !trimmedUrl.startsWith("http://", ignoreCase = true)
+        ) {
+            _formState.update {
+                it.copy(
+                    feedbackMessage = "WebDAV URL must start with https:// or http://.",
+                    isError = true
+                )
+            }
+            return false
+        }
+        if (username.isBlank() || password.isBlank()) {
+            _formState.update {
+                it.copy(
+                    feedbackMessage = "Enter both your username and password.",
+                    isError = true
+                )
+            }
+            return false
+        }
+        return true
+    }
+
     class Factory(
         private val settingsRepository: SettingsRepository,
-        private val mediaCacheManager: MediaCacheManager
+        private val mediaCacheManager: MediaCacheManager,
+        private val webDavClient: WebDavClient
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SettingsViewModel(settingsRepository, mediaCacheManager) as T
+            return SettingsViewModel(settingsRepository, mediaCacheManager, webDavClient) as T
         }
     }
 }

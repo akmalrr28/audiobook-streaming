@@ -1,22 +1,34 @@
 package com.example.audiobookstreamer.ui.player
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,44 +39,68 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.data.db.BookProgressEntity
+import com.example.audiobookstreamer.data.progress.ResumePositionCalculator
 import com.example.audiobookstreamer.player.ChapterLoadState
 import com.example.audiobookstreamer.player.ChapterNavigator
 import com.example.audiobookstreamer.player.PlaybackSpeedConfig
 import com.example.audiobookstreamer.player.PlaybackStatus
 import com.example.audiobookstreamer.player.PlayerUiState
 import com.example.audiobookstreamer.player.SeekerWindow
+import com.example.audiobookstreamer.ui.common.AppIcons
+import com.example.audiobookstreamer.ui.common.BookTitleFormatter
 import com.example.audiobookstreamer.ui.common.FileSizeFormatter
 import com.example.audiobookstreamer.ui.common.TimeFormatter
 
 /**
- * Single-file WebDAV streaming screen with manual .m4b path input,
- * play/pause control, seek bar, current time / duration display, chapters, and speed control.
+ * Focused one-handed audiobook player with chapter-scoped seeker,
+ * quick skip (-15s/+30s), chapter navigation, and playback speed control.
  */
 @Composable
 fun PlayerScreen(
-    filePathInput: String,
     hasCredentials: Boolean,
     playerState: PlayerUiState,
     lastPlayedBook: BookProgressEntity?,
-    onFilePathChange: (String) -> Unit,
-    onStartStreaming: () -> Unit,
     onResumeLastPlayed: (BookProgressEntity) -> Unit,
+    onRetry: () -> Unit,
     onTogglePlayPause: () -> Unit,
+    onSkipBack: () -> Unit,
+    onSkipForward: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onPreviousChapter: () -> Unit,
     onNextChapter: () -> Unit,
     onPlaybackSpeedChange: (Float) -> Unit,
+    onOpenLibrary: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showChapterSheet by rememberSaveable { mutableStateOf(false) }
+    var showSpeedSheet by rememberSaveable { mutableStateOf(false) }
+
+    val hasActiveBook = playerState.activeBookTitle.isNotBlank()
+
+    if (!hasActiveBook) {
+        PlayerEmptyState(
+            hasCredentials = hasCredentials,
+            lastPlayedBook = lastPlayedBook,
+            onResumeLastPlayed = onResumeLastPlayed,
+            onOpenLibrary = onOpenLibrary,
+            onOpenSettings = onOpenSettings,
+            modifier = modifier
+        )
+        return
+    }
+
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var scrubWindow by remember { mutableStateOf<SeekerWindow?>(null) }
-    var showChapterSheet by rememberSaveable { mutableStateOf(false) }
-    var showSpeedSheet by rememberSaveable { mutableStateOf(false) }
 
     val liveWindow = remember(
         playerState.chapters,
@@ -94,161 +130,128 @@ fun PlayerScreen(
         activeWindow.fractionForBookPosition(playerState.currentPositionMs)
     }
 
+    val cleanTitle = BookTitleFormatter.format(playerState.activeBookTitle)
+    val canControlPlayback = playerState.status == PlaybackStatus.READY ||
+        playerState.status == PlaybackStatus.BUFFERING ||
+        playerState.status == PlaybackStatus.ENDED
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        if (!hasCredentials) {
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer
-                ),
-                modifier = Modifier.fillMaxWidth()
+        // Top: Book identity, active chapter, and live status
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.size(96.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Connect your WebDAV server",
-                        style = MaterialTheme.typography.titleMedium
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = AppIcons.Headphones,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(44.dp)
                     )
-                    Text(
-                        text = "Add your WebDAV URL, username, and password in Settings to start streaming.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    OutlinedButton(onClick = onOpenSettings) {
-                        Text("Open Settings")
-                    }
                 }
             }
-        }
 
-        OutlinedTextField(
-            value = filePathInput,
-            onValueChange = onFilePathChange,
-            label = { Text("WebDAV file path (.m4b)") },
-            placeholder = { Text("Audiobooks/book-title.m4b") },
-            supportingText = { Text("Relative to your WebDAV URL, or a full URL.") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
+            Spacer(modifier = Modifier.height(4.dp))
 
-        Button(
-            onClick = onStartStreaming,
-            enabled = filePathInput.isNotBlank(),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Load & Play")
-        }
+            Text(
+                text = cleanTitle,
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
 
-        if (playerState.status == PlaybackStatus.IDLE &&
-            playerState.activeBookTitle.isBlank() &&
-            lastPlayedBook != null &&
-            hasCredentials
-        ) {
-            OutlinedButton(
-                onClick = { onResumeLastPlayed(lastPlayedBook) },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "Resume: ${lastPlayedBook.title} (${TimeFormatter.formatMs(lastPlayedBook.positionMs)})",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Card(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = playerState.activeBookTitle.ifBlank { "No book loaded" },
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                val activeChapter = playerState.activeChapter
-                when {
-                    activeChapter != null -> {
-                        val idx = (playerState.activeChapterIndex ?: 0) + 1
-                        Text(
-                            text = "Chapter $idx/${playerState.chapters.size}: ${activeChapter.title}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    playerState.chapterLoadState == ChapterLoadState.LOADING -> {
-                        Text(
-                            text = "Loading chapters...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    playerState.chapterLoadState == ChapterLoadState.UNAVAILABLE &&
-                        playerState.activeBookTitle.isNotBlank() -> {
-                        Text(
-                            text = "No chapters found in this book",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Text(
-                    text = formatStatusLine(playerState),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = when {
-                        playerState.status == PlaybackStatus.ERROR -> MaterialTheme.colorScheme.error
-                        playerState.isReconnecting || playerState.status == PlaybackStatus.RECONNECTING ->
-                            MaterialTheme.colorScheme.tertiary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
-
-                val bufferedAheadMs = (playerState.bufferedPositionMs - bookCurrentMs).coerceAtLeast(0L)
-                if (bufferedAheadMs > 0L && playerState.durationMs > 0L) {
+            val activeChapter = playerState.activeChapter
+            when {
+                activeChapter != null -> {
+                    val idx = (playerState.activeChapterIndex ?: 0) + 1
                     Text(
-                        text = "Buffered ahead: ${TimeFormatter.formatMs(bufferedAheadMs)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else if ((playerState.status == PlaybackStatus.LOADING ||
-                        playerState.status == PlaybackStatus.BUFFERING) &&
-                    playerState.transferStats.totalBytesDownloaded > 0L
-                ) {
-                    val downloadedText = FileSizeFormatter.format(playerState.transferStats.totalBytesDownloaded)
-                    val speedText = if (playerState.transferStats.bytesPerSecond > 0L) {
-                        " • ${FileSizeFormatter.format(playerState.transferStats.bytesPerSecond)}/s"
-                    } else {
-                        ""
-                    }
-                    Text(
-                        text = "Loading audio: $downloadedText$speedText",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                val errorMsg = playerState.errorMessage
-                if (errorMsg != null) {
-                    Text(
-                        text = errorMsg,
+                        text = "Chapter $idx of ${playerState.chapters.size} · ${activeChapter.title}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                playerState.chapterLoadState == ChapterLoadState.LOADING -> {
+                    Text(
+                        text = "Loading chapters...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                playerState.chapterLoadState == ChapterLoadState.UNAVAILABLE -> {
+                    Text(
+                        text = "No chapters found in this book",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
 
+            StatusPill(
+                playerState = playerState,
+                bookCurrentMs = bookCurrentMs
+            )
+
+            val errorMsg = playerState.errorMessage
+            if (errorMsg != null) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = errorMsg,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onRetry) {
+                                Text("Retry")
+                            }
+                            if (!hasCredentials) {
+                                OutlinedButton(onClick = onOpenSettings) {
+                                    Text("Open Settings")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        // Bottom thumb zone: Seeker, primary transport cluster, and utility actions
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Slider(
                     value = sliderValue,
                     onValueChange = { newValue ->
@@ -277,7 +280,8 @@ fun PlayerScreen(
                 ) {
                     Text(
                         text = TimeFormatter.formatMs(displayWindowPositionMs),
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (activeWindow.isChapterScoped && playerState.durationMs > 0L) {
                         Text(
@@ -292,62 +296,125 @@ fun PlayerScreen(
                         } else {
                             "--:--"
                         },
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Transport cluster: Prev chapter · -15s · Play/Pause · +30s · Next chapter
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onPreviousChapter,
+                    enabled = playerState.hasPreviousChapter,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.SkipPrevious,
+                        contentDescription = "Previous chapter",
+                        modifier = Modifier.size(28.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                SkipIntervalButton(
+                    icon = AppIcons.RewindArc,
+                    secondsLabel = "15",
+                    contentDescriptionText = "Rewind 15 seconds",
+                    enabled = canControlPlayback,
+                    onClick = onSkipBack
+                )
 
-                Button(
+                FilledIconButton(
                     onClick = onTogglePlayPause,
-                    enabled = playerState.status == PlaybackStatus.READY ||
-                        playerState.status == PlaybackStatus.BUFFERING ||
-                        playerState.status == PlaybackStatus.ENDED,
-                    modifier = Modifier.fillMaxWidth()
+                    enabled = canControlPlayback,
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier.size(68.dp)
                 ) {
-                    Text(
-                        when {
+                    Icon(
+                        imageVector = when {
+                            playerState.isPlaying -> AppIcons.Pause
+                            playerState.status == PlaybackStatus.ENDED -> AppIcons.Replay
+                            else -> AppIcons.Play
+                        },
+                        contentDescription = when {
                             playerState.isPlaying -> "Pause"
                             playerState.status == PlaybackStatus.ENDED -> "Replay"
                             else -> "Play"
-                        }
+                        },
+                        modifier = Modifier.size(34.dp)
                     )
                 }
 
-                OutlinedButton(
-                    onClick = { showSpeedSheet = true },
-                    enabled = playerState.activeBookTitle.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth()
+                SkipIntervalButton(
+                    icon = AppIcons.ForwardArc,
+                    secondsLabel = "30",
+                    contentDescriptionText = "Forward 30 seconds",
+                    enabled = canControlPlayback,
+                    onClick = onSkipForward
+                )
+
+                IconButton(
+                    onClick = onNextChapter,
+                    enabled = playerState.hasNextChapter,
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    Text("Speed: ${PlaybackSpeedConfig.formatSpeed(playerState.playbackSpeed)}")
+                    Icon(
+                        imageVector = AppIcons.SkipNext,
+                        contentDescription = "Next chapter",
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+
+            // Secondary action pills: Speed & Chapters
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = { showSpeedSheet = true },
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Speed,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = PlaybackSpeedConfig.formatSpeed(playerState.playbackSpeed),
+                        maxLines = 1
+                    )
                 }
 
                 if (playerState.chapters.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = onPreviousChapter,
-                            enabled = playerState.hasPreviousChapter,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Prev chapter", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        OutlinedButton(
-                            onClick = onNextChapter,
-                            enabled = playerState.hasNextChapter,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Next chapter", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = { showChapterSheet = true },
-                        modifier = Modifier.fillMaxWidth()
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Text("Chapters (${playerState.chapters.size})")
+                        Icon(
+                            imageVector = AppIcons.Chapters,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Chapters (${playerState.chapters.size})",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -375,8 +442,240 @@ fun PlayerScreen(
     }
 }
 
+@Composable
+private fun SkipIntervalButton(
+    icon: ImageVector,
+    secondsLabel: String,
+    contentDescriptionText: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier
+            .size(52.dp)
+            .semantics { contentDescription = contentDescriptionText }
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(34.dp)
+            )
+            Text(
+                text = secondsLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                modifier = Modifier.padding(top = 3.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatusPill(
+    playerState: PlayerUiState,
+    bookCurrentMs: Long
+) {
+    val statusText = formatStatusLine(playerState)
+    val bufferedAheadMs = (playerState.bufferedPositionMs - bookCurrentMs).coerceAtLeast(0L)
+    val secondaryLine = when {
+        bufferedAheadMs > 0L && playerState.durationMs > 0L ->
+            "Buffered ahead: ${TimeFormatter.formatMs(bufferedAheadMs)}"
+        (playerState.status == PlaybackStatus.LOADING ||
+            playerState.status == PlaybackStatus.BUFFERING) &&
+            playerState.transferStats.totalBytesDownloaded > 0L -> {
+            val downloaded = FileSizeFormatter.format(playerState.transferStats.totalBytesDownloaded)
+            val speed = if (playerState.transferStats.bytesPerSecond > 0L) {
+                " • ${FileSizeFormatter.format(playerState.transferStats.bytesPerSecond)}/s"
+            } else {
+                ""
+            }
+            "Loading audio: $downloaded$speed"
+        }
+        else -> null
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = statusText,
+            style = MaterialTheme.typography.bodySmall,
+            color = when {
+                playerState.status == PlaybackStatus.ERROR -> MaterialTheme.colorScheme.error
+                playerState.isReconnecting || playerState.status == PlaybackStatus.RECONNECTING ->
+                    MaterialTheme.colorScheme.tertiary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+        )
+        if (secondaryLine != null) {
+            Text(
+                text = secondaryLine,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerEmptyState(
+    hasCredentials: Boolean,
+    lastPlayedBook: BookProgressEntity?,
+    onResumeLastPlayed: (BookProgressEntity) -> Unit,
+    onOpenLibrary: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            !hasCredentials -> {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Cloud,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Text(
+                            text = "Connect your WebDAV library",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = "Add your WebDAV URL, username, and password in Settings to start streaming audiobooks.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Open Settings")
+                        }
+                    }
+                }
+            }
+
+            lastPlayedBook != null -> {
+                val fraction = ResumePositionCalculator.computeProgressFraction(
+                    lastPlayedBook.positionMs,
+                    lastPlayedBook.durationMs
+                )
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Continue listening",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = BookTitleFormatter.format(lastPlayedBook.title),
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val timeText = if (lastPlayedBook.durationMs > 0L) {
+                            "${TimeFormatter.formatMs(lastPlayedBook.positionMs)} / ${TimeFormatter.formatMs(lastPlayedBook.durationMs)}"
+                        } else {
+                            TimeFormatter.formatMs(lastPlayedBook.positionMs)
+                        }
+                        Text(
+                            text = timeText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (lastPlayedBook.durationMs > 0L) {
+                            LinearProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Button(
+                            onClick = { onResumeLastPlayed(lastPlayedBook) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Play,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Resume")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenLibrary,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Browse Library")
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.size(72.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = AppIcons.Headphones,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Nothing playing yet",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = "Pick an audiobook from your Library to start listening.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Button(onClick = onOpenLibrary) {
+                        Text("Browse Library")
+                    }
+                }
+            }
+        }
+    }
+}
+
 private fun formatStatusLine(state: PlayerUiState): String {
-    val baseStatus = when {
+    return when {
         state.status == PlaybackStatus.RECONNECTING ->
             "Reconnecting (attempt #${state.reconnectAttempt.coerceAtLeast(1)})..."
         state.isReconnecting && state.isPlaying ->
@@ -393,11 +692,4 @@ private fun formatStatusLine(state: PlayerUiState): String {
             PlaybackStatus.ERROR -> "Playback error"
         }
     }
-    val rangeTag = when {
-        state.rangeDiagnostics.hasSeen206 -> "HTTP 206 Range (${state.rangeDiagnostics.requestCount} req)"
-        state.rangeDiagnostics.isRangeSupported -> "Range supported (HTTP ${state.rangeDiagnostics.lastHttpCode ?: "-"})"
-        state.rangeDiagnostics.lastHttpCode != null -> "HTTP ${state.rangeDiagnostics.lastHttpCode}"
-        else -> null
-    }
-    return if (rangeTag != null) "$baseStatus • $rangeTag" else baseStatus
 }

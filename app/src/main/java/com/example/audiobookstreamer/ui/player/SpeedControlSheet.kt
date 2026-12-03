@@ -98,7 +98,8 @@ fun SpeedControlSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                PlaybackSpeedConfig.PRESETS.forEach { preset ->
+                val quickPresets = listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+                quickPresets.forEach { preset ->
                     val isSelected = abs(normalizedSpeed - preset) < 0.01f
                     if (isSelected) {
                         Button(onClick = { onSpeedSelected(preset) }) {

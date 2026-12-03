@@ -19,16 +19,14 @@ import com.example.audiobookstreamer.data.progress.ProgressRepository
 import com.example.audiobookstreamer.player.AudiobookPlaybackService
 import com.example.audiobookstreamer.player.MediaCacheManager
 import com.example.audiobookstreamer.player.PlaybackCommands
+import com.example.audiobookstreamer.player.PlaybackPositionHelper
 import com.example.audiobookstreamer.player.PlaybackSpeedConfig
 import com.example.audiobookstreamer.player.PlaybackStateStore
 import com.example.audiobookstreamer.player.PlayerUiState
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -65,40 +63,25 @@ class PlayerViewModel(
         initialValue = WebDavSettings()
     )
 
-    private val _filePathInput = MutableStateFlow("")
-    val filePathInput: StateFlow<String> = _filePathInput.asStateFlow()
+    private data class LastLoadRequest(
+        val filePath: String,
+        val displayName: String?,
+        val relativePath: String?
+    )
+
+    private var lastLoadRequest: LastLoadRequest? = null
 
     init {
         connectToService()
-        viewModelScope.launch {
-            val saved = settingsRepository.settingsFlow.first()
-            if (_filePathInput.value.isEmpty() && saved.lastFilePath.isNotEmpty()) {
-                _filePathInput.value = saved.lastFilePath
-            }
-        }
-    }
-
-    fun onFilePathChange(value: String) {
-        _filePathInput.value = value
-    }
-
-    fun startStreaming() {
-        val path = _filePathInput.value.trim()
-        if (path.isEmpty()) return
-        viewModelScope.launch {
-            settingsRepository.saveLastFilePath(path)
-        }
-        withController { controller ->
-            controller.sendCustomCommand(
-                PlaybackCommands.COMMAND_LOAD_BOOK,
-                PlaybackCommands.buildLoadBookArgs(filePath = path)
-            )
-        }
     }
 
     fun openBook(item: WebDavItem) {
         val displayPath = item.relativePath.ifBlank { item.url }
-        _filePathInput.value = displayPath
+        lastLoadRequest = LastLoadRequest(
+            filePath = item.url,
+            displayName = item.name,
+            relativePath = displayPath
+        )
         viewModelScope.launch {
             settingsRepository.saveLastFilePath(displayPath)
         }
@@ -116,7 +99,11 @@ class PlayerViewModel(
 
     fun resumeBook(book: BookProgressEntity) {
         val displayPath = book.relativePath.ifBlank { book.bookId }
-        _filePathInput.value = displayPath
+        lastLoadRequest = LastLoadRequest(
+            filePath = book.bookId,
+            displayName = book.title,
+            relativePath = displayPath
+        )
         viewModelScope.launch {
             settingsRepository.saveLastFilePath(displayPath)
         }
@@ -129,6 +116,38 @@ class PlayerViewModel(
                     relativePath = displayPath
                 )
             )
+        }
+    }
+
+    fun retryCurrentBook() {
+        val req = lastLoadRequest
+        if (req != null) {
+            withController { controller ->
+                controller.sendCustomCommand(
+                    PlaybackCommands.COMMAND_LOAD_BOOK,
+                    PlaybackCommands.buildLoadBookArgs(
+                        filePath = req.filePath,
+                        displayName = req.displayName,
+                        relativePath = req.relativePath
+                    )
+                )
+            }
+            return
+        }
+        lastPlayedBook.value?.let { resumeBook(it) }
+    }
+
+    fun skipBy(deltaMs: Long) {
+        withController { controller ->
+            val currentPos = controller.currentPosition.coerceAtLeast(0L)
+            val duration = controller.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                ?: playerState.value.durationMs
+            val target = PlaybackPositionHelper.computeSkipTargetMs(
+                currentPositionMs = currentPos,
+                deltaMs = deltaMs,
+                durationMs = duration
+            )
+            controller.seekTo(target)
         }
     }
 

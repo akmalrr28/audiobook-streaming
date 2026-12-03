@@ -7,21 +7,26 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,11 +35,14 @@ import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.data.db.BookProgressEntity
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.progress.ResumePositionCalculator
+import com.example.audiobookstreamer.ui.common.AppIcons
+import com.example.audiobookstreamer.ui.common.BookTitleFormatter
 import com.example.audiobookstreamer.ui.common.FileSizeFormatter
 import com.example.audiobookstreamer.ui.common.TimeFormatter
 
 /**
- * WebDAV folder and .m4b audiobook browser screen with last-played shortcut and progress indicators.
+ * WebDAV folder and .m4b audiobook browser screen with calm first-run onboarding,
+ * continue-listening shortcut, and clean per-book progress indicators.
  */
 @Composable
 fun LibraryScreen(
@@ -54,13 +62,15 @@ fun LibraryScreen(
     Column(
         modifier = modifier.fillMaxSize()
     ) {
-        LibraryHeaderBar(
-            currentPathLabel = uiState.currentPathLabel,
-            canNavigateUp = uiState.canNavigateUp,
-            isLoading = uiState.isLoading,
-            onNavigateUp = onNavigateUp,
-            onRefresh = onRefresh
-        )
+        if (uiState.errorType != LibraryErrorType.MISSING_CREDENTIALS) {
+            LibraryHeaderBar(
+                currentPathLabel = uiState.currentPathLabel,
+                canNavigateUp = uiState.canNavigateUp,
+                isLoading = uiState.isLoading,
+                onNavigateUp = onNavigateUp,
+                onRefresh = onRefresh
+            )
+        }
 
         if (uiState.isLoading && uiState.items.isNotEmpty()) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -69,6 +79,13 @@ fun LibraryScreen(
         val lastPlayed = uiState.lastPlayedBook
 
         when {
+            uiState.errorType == LibraryErrorType.MISSING_CREDENTIALS -> {
+                LibraryWelcomeSetupState(
+                    onOpenSettings = onOpenSettings,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
             uiState.isLoading && uiState.items.isEmpty() -> {
                 if (lastPlayed != null) {
                     LastPlayedCard(
@@ -90,7 +107,8 @@ fun LibraryScreen(
                         CircularProgressIndicator()
                         Text(
                             text = "Loading folder...",
-                            style = MaterialTheme.typography.bodyMedium
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -171,6 +189,59 @@ fun LibraryScreen(
 }
 
 @Composable
+private fun LibraryWelcomeSetupState(
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = AppIcons.Cloud,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "Connect your WebDAV library",
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Text(
+                    text = "Sign in to Koofr, Nextcloud, or any WebDAV server to browse and stream your DRM-free .m4b audiobooks without filling your phone storage.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Set Up WebDAV")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun LastPlayedCard(
     book: BookProgressEntity,
     onResume: () -> Unit,
@@ -204,8 +275,8 @@ private fun LastPlayedCard(
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(
-                        text = book.title,
-                        style = MaterialTheme.typography.titleSmall,
+                        text = BookTitleFormatter.format(book.title),
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -222,6 +293,12 @@ private fun LastPlayedCard(
                     )
                 }
                 Button(onClick = onResume) {
+                    Icon(
+                        imageVector = AppIcons.Play,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text("Resume")
                 }
             }
@@ -245,33 +322,46 @@ private fun LibraryHeaderBar(
     onRefresh: () -> Unit
 ) {
     Surface(
-        tonalElevation = 2.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (canNavigateUp) {
-                OutlinedButton(onClick = onNavigateUp) {
-                    Text("Up")
+                IconButton(
+                    onClick = onNavigateUp,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.ArrowUpward,
+                        contentDescription = "Go up a folder"
+                    )
                 }
+            } else {
+                Spacer(modifier = Modifier.width(8.dp))
             }
             Text(
                 text = currentPathLabel,
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            TextButton(
+            IconButton(
                 onClick = onRefresh,
-                enabled = !isLoading
+                enabled = !isLoading,
+                modifier = Modifier.size(48.dp)
             ) {
-                Text("Refresh")
+                Icon(
+                    imageVector = AppIcons.Refresh,
+                    contentDescription = "Refresh folder"
+                )
             }
         }
     }
@@ -283,7 +373,11 @@ private fun WebDavItemRow(
     progress: BookProgressEntity?,
     onClick: () -> Unit
 ) {
+    val displayTitle = if (item.isDirectory) item.name else BookTitleFormatter.format(item.name)
     Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -291,7 +385,7 @@ private fun WebDavItemRow(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -305,26 +399,29 @@ private fun WebDavItemRow(
                     } else {
                         MaterialTheme.colorScheme.primaryContainer
                     },
-                    shape = MaterialTheme.shapes.small
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.size(40.dp)
                 ) {
-                    Text(
-                        text = if (item.isDirectory) "FOLDER" else "M4B",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (item.isDirectory) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        },
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (item.isDirectory) AppIcons.Folder else AppIcons.Headphones,
+                            contentDescription = if (item.isDirectory) "Folder" else "Audiobook",
+                            tint = if (item.isDirectory) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(
-                        text = item.name,
+                        text = displayTitle,
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -402,17 +499,15 @@ private fun LibraryErrorState(
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (errorType == LibraryErrorType.MISSING_CREDENTIALS ||
-                        errorType == LibraryErrorType.UNAUTHORIZED
+                    if (errorType == LibraryErrorType.UNAUTHORIZED ||
+                        errorType == LibraryErrorType.OTHER
                     ) {
                         Button(onClick = onOpenSettings) {
                             Text("Open Settings")
                         }
                     }
-                    if (errorType != LibraryErrorType.MISSING_CREDENTIALS) {
-                        OutlinedButton(onClick = onRetry) {
-                            Text("Try again")
-                        }
+                    OutlinedButton(onClick = onRetry) {
+                        Text("Try again")
                     }
                 }
             }
