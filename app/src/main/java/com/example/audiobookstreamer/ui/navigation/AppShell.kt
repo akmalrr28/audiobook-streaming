@@ -10,6 +10,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,6 +47,12 @@ fun AppShell(
     val playerState by playerViewModel.playerState.collectAsStateWithLifecycle()
     val savedSettings by playerViewModel.settingsState.collectAsStateWithLifecycle()
     val filePathInput by playerViewModel.filePathInput.collectAsStateWithLifecycle()
+
+    LaunchedEffect(activeTab) {
+        if (activeTab == AppTab.SETTINGS) {
+            settingsViewModel.refreshCacheSize()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -108,6 +115,13 @@ fun AppShell(
                     onUsernameChange = settingsViewModel::onUsernameChange,
                     onPasswordChange = settingsViewModel::onPasswordChange,
                     onSaveClick = settingsViewModel::saveSettings,
+                    onMaxCacheSizeChange = settingsViewModel::onMaxCacheSizeChange,
+                    onMaxCacheSizeCommitted = settingsViewModel::persistMaxCacheSize,
+                    onClearCacheClick = {
+                        settingsViewModel.clearCache {
+                            playerViewModel.clearPlaybackCache()
+                        }
+                    },
                     modifier = Modifier.weight(1f)
                 )
             }

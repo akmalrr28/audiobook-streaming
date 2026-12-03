@@ -7,7 +7,9 @@ import com.example.audiobookstreamer.data.preferences.SettingsRepository
 import com.example.audiobookstreamer.data.progress.ProgressRepository
 import com.example.audiobookstreamer.data.webdav.ChapterClient
 import com.example.audiobookstreamer.data.webdav.WebDavClient
+import com.example.audiobookstreamer.player.MediaCacheManager
 import com.example.audiobookstreamer.player.PlaybackStateStore
+import com.example.audiobookstreamer.player.PlaybackStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +43,10 @@ class AudiobookApplication : Application() {
         PlaybackStateStore()
     }
 
+    val mediaCacheManager by lazy {
+        MediaCacheManager(applicationContext)
+    }
+
     @Volatile
     var latestSettings: WebDavSettings = WebDavSettings()
         private set
@@ -50,6 +56,12 @@ class AudiobookApplication : Application() {
         appScope.launch {
             settingsRepository.settingsFlow.collect { settings ->
                 latestSettings = settings
+                val status = playbackStateStore.current.status
+                val isPlayerActive = status == PlaybackStatus.LOADING ||
+                    status == PlaybackStatus.BUFFERING ||
+                    status == PlaybackStatus.READY ||
+                    status == PlaybackStatus.RECONNECTING
+                mediaCacheManager.reconfigureIfIdle(settings.maxCacheSizeMb, isPlayerActive)
             }
         }
     }

@@ -16,11 +16,13 @@ import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
 import com.example.audiobookstreamer.player.AudiobookPlaybackService
+import com.example.audiobookstreamer.player.MediaCacheManager
 import com.example.audiobookstreamer.player.PlaybackCommands
 import com.example.audiobookstreamer.player.PlaybackSpeedConfig
 import com.example.audiobookstreamer.player.PlaybackStateStore
 import com.example.audiobookstreamer.player.PlayerUiState
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Connects the Compose player UI to [AudiobookPlaybackService] via Media3 [MediaController].
@@ -35,6 +38,7 @@ import kotlinx.coroutines.launch
 class PlayerViewModel(
     context: Context,
     private val settingsRepository: SettingsRepository,
+    private val mediaCacheManager: MediaCacheManager,
     playbackStateStore: PlaybackStateStore
 ) : ViewModel() {
 
@@ -168,6 +172,17 @@ class PlayerViewModel(
         }
     }
 
+    suspend fun clearPlaybackCache() {
+        val controller = mediaController
+        if (controller != null && controller.isConnected) {
+            controller.sendCustomCommand(PlaybackCommands.COMMAND_CLEAR_CACHE, Bundle.EMPTY)
+        } else {
+            withContext(Dispatchers.IO) {
+                mediaCacheManager.clearAllCache()
+            }
+        }
+    }
+
     private fun connectToService(onConnected: ((MediaController) -> Unit)? = null) {
         val existing = mediaController
         if (existing != null && existing.isConnected) {
@@ -219,6 +234,7 @@ class PlayerViewModel(
     class Factory(
         private val context: Context,
         private val settingsRepository: SettingsRepository,
+        private val mediaCacheManager: MediaCacheManager,
         private val playbackStateStore: PlaybackStateStore
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -226,6 +242,7 @@ class PlayerViewModel(
             return PlayerViewModel(
                 context.applicationContext,
                 settingsRepository,
+                mediaCacheManager,
                 playbackStateStore
             ) as T
         }

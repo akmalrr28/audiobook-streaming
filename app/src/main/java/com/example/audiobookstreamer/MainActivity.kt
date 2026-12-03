@@ -32,13 +32,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private val settingsViewModel by viewModels<SettingsViewModel> {
-        SettingsViewModel.Factory(app.settingsRepository)
+        SettingsViewModel.Factory(app.settingsRepository, app.mediaCacheManager)
     }
 
     private val playerViewModel by viewModels<PlayerViewModel> {
         PlayerViewModel.Factory(
             applicationContext,
             app.settingsRepository,
+            app.mediaCacheManager,
             app.playbackStateStore
         )
     }

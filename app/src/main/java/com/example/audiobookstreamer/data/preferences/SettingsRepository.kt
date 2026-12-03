@@ -4,10 +4,12 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.audiobookstreamer.data.crypto.KeystoreCryptoManager
 import com.example.audiobookstreamer.data.model.WebDavSettings
+import com.example.audiobookstreamer.player.CacheConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -16,7 +18,7 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 )
 
 /**
- * Persists WebDAV settings in Jetpack DataStore, encrypting the password
+ * Persists WebDAV settings and cache limits in Jetpack DataStore, encrypting the password
  * via Android Keystore before writing to disk.
  */
 class SettingsRepository(
@@ -31,14 +33,18 @@ class SettingsRepository(
             baseUrl = prefs[KEY_BASE_URL] ?: WebDavSettings.DEFAULT_KOOFR_WEBDAV_URL,
             username = prefs[KEY_USERNAME].orEmpty(),
             password = cryptoManager.decrypt(encryptedPassword),
-            lastFilePath = prefs[KEY_LAST_FILE_PATH].orEmpty()
+            lastFilePath = prefs[KEY_LAST_FILE_PATH].orEmpty(),
+            maxCacheSizeMb = CacheConfig.clampCacheMb(
+                prefs[KEY_MAX_CACHE_SIZE_MB] ?: CacheConfig.DEFAULT_CACHE_MB
+            )
         )
     }
 
     suspend fun saveCredentials(
         baseUrl: String,
         username: String,
-        password: String
+        password: String,
+        maxCacheSizeMb: Int? = null
     ) {
         val normalizedUrl = baseUrl.trim().ifEmpty { WebDavSettings.DEFAULT_KOOFR_WEBDAV_URL }
         val encryptedPassword = cryptoManager.encrypt(password)
@@ -46,6 +52,15 @@ class SettingsRepository(
             prefs[KEY_BASE_URL] = normalizedUrl
             prefs[KEY_USERNAME] = username.trim()
             prefs[KEY_ENCRYPTED_PASSWORD] = encryptedPassword
+            if (maxCacheSizeMb != null) {
+                prefs[KEY_MAX_CACHE_SIZE_MB] = CacheConfig.clampCacheMb(maxCacheSizeMb)
+            }
+        }
+    }
+
+    suspend fun saveMaxCacheSizeMb(sizeMb: Int) {
+        dataStore.edit { prefs ->
+            prefs[KEY_MAX_CACHE_SIZE_MB] = CacheConfig.clampCacheMb(sizeMb)
         }
     }
 
@@ -60,5 +75,6 @@ class SettingsRepository(
         val KEY_USERNAME = stringPreferencesKey("webdav_username")
         val KEY_ENCRYPTED_PASSWORD = stringPreferencesKey("webdav_encrypted_password")
         val KEY_LAST_FILE_PATH = stringPreferencesKey("last_file_path")
+        val KEY_MAX_CACHE_SIZE_MB = intPreferencesKey("max_cache_size_mb")
     }
 }

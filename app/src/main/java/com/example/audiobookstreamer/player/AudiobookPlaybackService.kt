@@ -77,6 +77,10 @@ class AudiobookPlaybackService : MediaSessionService() {
                     manager.persistProgressNow()
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
+                PlaybackCommands.ACTION_CLEAR_CACHE -> {
+                    manager.clearCacheSafely()
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
                 else -> super.onCustomCommand(session, controller, customCommand, args)
             }
         }
@@ -91,6 +95,7 @@ class AudiobookPlaybackService : MediaSessionService() {
             settingsProvider = { app.latestSettings },
             progressRepository = app.progressRepository,
             chapterClient = app.chapterClient,
+            mediaCacheManager = app.mediaCacheManager,
             stateStore = app.playbackStateStore
         )
         sessionManager = manager

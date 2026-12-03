@@ -10,6 +10,7 @@ enum class PlaybackStatus {
     LOADING,
     BUFFERING,
     READY,
+    RECONNECTING,
     ENDED,
     ERROR
 }
@@ -22,12 +23,15 @@ enum class ChapterLoadState {
 }
 
 /**
- * Immutable UI snapshot for single-file streaming playback and optional chapter sidecar data.
+ * Immutable UI snapshot for streaming playback, network recovery, and optional chapter sidecar data.
  */
 data class PlayerUiState(
     val status: PlaybackStatus = PlaybackStatus.IDLE,
     val isPlaying: Boolean = false,
+    val isReconnecting: Boolean = false,
+    val reconnectAttempt: Int = 0,
     val currentPositionMs: Long = 0L,
+    val bufferedPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val activeBookTitle: String = "",
     val playbackSpeed: Float = PlaybackSpeedConfig.DEFAULT_SPEED,

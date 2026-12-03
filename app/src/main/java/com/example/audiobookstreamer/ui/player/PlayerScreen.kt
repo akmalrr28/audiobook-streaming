@@ -169,12 +169,22 @@ fun PlayerScreen(
                 Text(
                     text = formatStatusLine(playerState),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (playerState.status == PlaybackStatus.ERROR) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                    color = when {
+                        playerState.status == PlaybackStatus.ERROR -> MaterialTheme.colorScheme.error
+                        playerState.isReconnecting || playerState.status == PlaybackStatus.RECONNECTING ->
+                            MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
                 )
+
+                val bufferedAheadMs = (playerState.bufferedPositionMs - currentMs).coerceAtLeast(0L)
+                if (bufferedAheadMs > 0L && playerState.durationMs > 0L) {
+                    Text(
+                        text = "Buffer ke depan: ${TimeFormatter.formatMs(bufferedAheadMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
 
                 val errorMsg = playerState.errorMessage
                 if (errorMsg != null) {
@@ -296,13 +306,22 @@ fun PlayerScreen(
 }
 
 private fun formatStatusLine(state: PlayerUiState): String {
-    val baseStatus = when (state.status) {
-        PlaybackStatus.IDLE -> "Siap memuat file"
-        PlaybackStatus.LOADING -> "Menghubungkan ke server..."
-        PlaybackStatus.BUFFERING -> "Buffering..."
-        PlaybackStatus.READY -> if (state.isPlaying) "Sedang memutar" else "Dijeda"
-        PlaybackStatus.ENDED -> "Selesai"
-        PlaybackStatus.ERROR -> "Terjadi kesalahan"
+    val baseStatus = when {
+        state.status == PlaybackStatus.RECONNECTING ->
+            "Menyambung kembali (percobaan #${state.reconnectAttempt.coerceAtLeast(1)})..."
+        state.isReconnecting && state.isPlaying ->
+            "Memutar dari buffer • Menyambung kembali..."
+        state.isReconnecting ->
+            "Menyambung kembali..."
+        else -> when (state.status) {
+            PlaybackStatus.IDLE -> "Siap memuat file"
+            PlaybackStatus.LOADING -> "Menghubungkan ke server..."
+            PlaybackStatus.BUFFERING -> "Buffering..."
+            PlaybackStatus.READY -> if (state.isPlaying) "Sedang memutar" else "Dijeda"
+            PlaybackStatus.RECONNECTING -> "Menyambung kembali..."
+            PlaybackStatus.ENDED -> "Selesai"
+            PlaybackStatus.ERROR -> "Terjadi kesalahan"
+        }
     }
     val rangeTag = when {
         state.rangeDiagnostics.hasSeen206 -> "HTTP 206 Range OK (${state.rangeDiagnostics.requestCount} req)"

@@ -1,6 +1,7 @@
 package com.example.audiobookstreamer.player
 
 import android.content.Context
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -33,7 +34,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Owns the long-lived ExoPlayer inside [AudiobookPlaybackService], coordinates sidecar chapters,
- * updates [PlaybackStateStore], and persists playback progress & speed to Room.
+ * bounded disk caching, network auto-recovery, and Room progress persistence.
  */
 @OptIn(UnstableApi::class)
 class PlaybackSessionManager(
@@ -42,6 +43,7 @@ class PlaybackSessionManager(
     private val settingsProvider: () -> WebDavSettings,
     private val progressRepository: ProgressRepository,
     private val chapterClient: ChapterClient,
+    private val mediaCacheManager: MediaCacheManager,
     private val stateStore: PlaybackStateStore
 ) {
     private val appContext = context.applicationContext
@@ -51,18 +53,36 @@ class PlaybackSessionManager(
     private var autoSaveJob: Job? = null
     private var chapterFetchJob: Job? = null
     private var loadJob: Job? = null
+    private var reconnectJob: Job? = null
 
     private var activeBookId: String? = null
     private var activeRelativePath: String = ""
     private var activePlaybackSpeed: Float = PlaybackSpeedConfig.DEFAULT_SPEED
     private var hasReachedReadyForCurrentBook: Boolean = false
     private var lastNotifiedChapterIndex: Int? = null
+    private var lastKnownPositionMs: Long = 0L
 
     private val exoPlayer: ExoPlayer = StreamingPlayerFactory.create(
         context = appContext,
         settingsProvider = settingsProvider,
+        mediaCacheManager = mediaCacheManager,
+        maxCacheSizeMb = settingsProvider().maxCacheSizeMb,
         onRangeDiagnostics = { diagnostics ->
-            stateStore.update { it.copy(rangeDiagnostics = diagnostics) }
+            stateStore.update {
+                it.copy(
+                    rangeDiagnostics = diagnostics,
+                    isReconnecting = false,
+                    reconnectAttempt = 0
+                )
+            }
+        },
+        onTransientLoadError = { attempt, _ ->
+            stateStore.update {
+                it.copy(
+                    isReconnecting = true,
+                    reconnectAttempt = attempt
+                )
+            }
         }
     )
 
@@ -79,22 +99,34 @@ class PlaybackSessionManager(
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) {
                 hasReachedReadyForCurrentBook = true
+                reconnectJob?.cancel()
+                mediaCacheManager.refreshCacheSize()
             }
             val status = when (playbackState) {
-                Player.STATE_IDLE -> PlaybackStatus.IDLE
+                Player.STATE_IDLE -> if (reconnectJob?.isActive == true) PlaybackStatus.RECONNECTING else PlaybackStatus.IDLE
                 Player.STATE_BUFFERING -> PlaybackStatus.BUFFERING
                 Player.STATE_READY -> PlaybackStatus.READY
                 Player.STATE_ENDED -> PlaybackStatus.ENDED
                 else -> PlaybackStatus.IDLE
             }
-            updatePlayerMetrics(statusOverride = status, clearError = playbackState != Player.STATE_IDLE)
+            val clearReconnect = playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED
+            updatePlayerMetrics(
+                statusOverride = status,
+                clearError = playbackState != Player.STATE_IDLE,
+                clearReconnect = clearReconnect
+            )
             if (playbackState == Player.STATE_ENDED) {
                 persistProgressNow()
             }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            stateStore.update { it.copy(isPlaying = isPlaying) }
+            stateStore.update {
+                it.copy(
+                    isPlaying = isPlaying,
+                    isReconnecting = if (isPlaying) it.isReconnecting else it.isReconnecting
+                )
+            }
             if (isPlaying) {
                 startPositionTicker()
                 startAutoSaveTicker()
@@ -103,6 +135,7 @@ class PlaybackSessionManager(
                 stopAutoSaveTicker()
                 updatePlayerMetrics()
                 persistProgressNow()
+                mediaCacheManager.refreshCacheSize()
             }
         }
 
@@ -130,12 +163,20 @@ class PlaybackSessionManager(
             stopPositionTicker()
             stopAutoSaveTicker()
             persistProgressNow()
-            stateStore.update {
-                it.copy(
-                    status = PlaybackStatus.ERROR,
-                    isPlaying = false,
-                    errorMessage = mapPlaybackError(error)
-                )
+
+            if (!AudiobookLoadErrorHandlingPolicy.isPermanentError(error) && activeBookId != null) {
+                scheduleAutomaticReconnect()
+            } else {
+                reconnectJob?.cancel()
+                stateStore.update {
+                    it.copy(
+                        status = PlaybackStatus.ERROR,
+                        isPlaying = false,
+                        isReconnecting = false,
+                        reconnectAttempt = 0,
+                        errorMessage = mapPlaybackError(error)
+                    )
+                }
             }
         }
     }
@@ -149,6 +190,7 @@ class PlaybackSessionManager(
         displayNameOverride: String? = null,
         relativePathOverride: String? = null
     ) {
+        reconnectJob?.cancel()
         loadJob?.cancel()
         loadJob = scope.launch {
             val settings = settingsRepository.settingsFlow.first()
@@ -156,6 +198,7 @@ class PlaybackSessionManager(
                 stateStore.update {
                     it.copy(
                         status = PlaybackStatus.ERROR,
+                        isReconnecting = false,
                         errorMessage = "Lengkapi URL WebDAV, username, dan password di menu Pengaturan dulu."
                     )
                 }
@@ -166,6 +209,7 @@ class PlaybackSessionManager(
                 stateStore.update {
                     it.copy(
                         status = PlaybackStatus.ERROR,
+                        isReconnecting = false,
                         errorMessage = err.message ?: "URL file tidak valid."
                     )
                 }
@@ -178,6 +222,8 @@ class PlaybackSessionManager(
             stopAutoSaveTicker()
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
+
+            mediaCacheManager.reconfigureIfIdle(settings.maxCacheSizeMb, isPlayerActive = false)
 
             val bookId = resolvedUrl.toString()
             val displayTitle = displayNameOverride?.takeIf { it.isNotBlank() }
@@ -192,12 +238,14 @@ class PlaybackSessionManager(
             activeRelativePath = resolvedRelativePath
             hasReachedReadyForCurrentBook = false
             lastNotifiedChapterIndex = null
+            lastKnownPositionMs = 0L
 
             val savedProgress = progressRepository.getProgress(bookId)
             val resumeMs = ResumePositionCalculator.computeResumePositionMs(
                 savedPositionMs = savedProgress?.positionMs ?: 0L,
                 durationMs = savedProgress?.durationMs?.takeIf { it > 0L }
             )
+            lastKnownPositionMs = resumeMs
             val restoredSpeed = PlaybackSpeedConfig.clampAndSnap(
                 savedProgress?.playbackSpeed ?: PlaybackSpeedConfig.DEFAULT_SPEED
             )
@@ -255,9 +303,27 @@ class PlaybackSessionManager(
         } else {
             positionMs.coerceAtLeast(0L)
         }
+        lastKnownPositionMs = clamped
         exoPlayer.seekTo(clamped)
         updatePositionState(clamped)
         persistProgressNow(positionOverrideMs = clamped)
+    }
+
+    fun clearCacheSafely() {
+        persistProgressNow()
+        reconnectJob?.cancel()
+        loadJob?.cancel()
+        chapterFetchJob?.cancel()
+        stopPositionTicker()
+        stopAutoSaveTicker()
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        activeBookId = null
+        hasReachedReadyForCurrentBook = false
+        lastNotifiedChapterIndex = null
+        mediaCacheManager.clearAllCache()
+        stateStore.set(PlayerUiState())
+        sessionPlayer.refreshChapterControls()
     }
 
     fun persistProgressNow(positionOverrideMs: Long? = null) {
@@ -266,6 +332,7 @@ class PlaybackSessionManager(
 
         val snapshot = stateStore.current
         val positionMs = (positionOverrideMs ?: exoPlayer.currentPosition).coerceAtLeast(0L)
+        lastKnownPositionMs = positionMs
         val durationMs = exoPlayer.duration
             .takeIf { it != C.TIME_UNSET && it > 0L }
             ?: snapshot.durationMs
@@ -284,6 +351,7 @@ class PlaybackSessionManager(
 
     fun release() {
         persistProgressNow()
+        reconnectJob?.cancel()
         loadJob?.cancel()
         chapterFetchJob?.cancel()
         stopPositionTicker()
@@ -291,6 +359,44 @@ class PlaybackSessionManager(
         exoPlayer.removeListener(playerListener)
         exoPlayer.release()
         scope.cancel()
+    }
+
+    private fun scheduleAutomaticReconnect() {
+        if (reconnectJob?.isActive == true) return
+        val resumeAtMs = exoPlayer.currentPosition.takeIf { it > 0L } ?: lastKnownPositionMs
+        reconnectJob = scope.launch {
+            for (attempt in 1..MAX_SERVICE_RECONNECT_ATTEMPTS) {
+                stateStore.update {
+                    it.copy(
+                        status = PlaybackStatus.RECONNECTING,
+                        isPlaying = false,
+                        isReconnecting = true,
+                        reconnectAttempt = attempt,
+                        errorMessage = null
+                    )
+                }
+                val delayMs = RetryBackoffPolicy.calculateRetryDelayMs(
+                    errorCount = attempt,
+                    isPermanentError = false
+                ).takeIf { it != C.TIME_UNSET } ?: FALLBACK_RECONNECT_DELAY_MS
+                Log.w(TAG, "Playback error recovery attempt #$attempt in ${delayMs}ms")
+                delay(delayMs)
+                if (!isActive || activeBookId == null) return@launch
+
+                exoPlayer.seekTo(resumeAtMs.coerceAtLeast(0L))
+                exoPlayer.prepare()
+                exoPlayer.playWhenReady = true
+                return@launch
+            }
+            stateStore.update {
+                it.copy(
+                    status = PlaybackStatus.ERROR,
+                    isPlaying = false,
+                    isReconnecting = false,
+                    errorMessage = "Koneksi terputus terlalu lama. Ketuk Muat & Putar untuk mencoba lagi."
+                )
+            }
+        }
     }
 
     private fun persistSpeedOnlyOrFull(speed: Float) {
@@ -386,6 +492,7 @@ class PlaybackSessionManager(
             while (isActive) {
                 delay(AUTO_SAVE_INTERVAL_MS)
                 persistProgressNow()
+                mediaCacheManager.refreshCacheSize()
             }
         }
     }
@@ -397,10 +504,13 @@ class PlaybackSessionManager(
 
     private fun updatePlayerMetrics(
         statusOverride: PlaybackStatus? = null,
-        clearError: Boolean = false
+        clearError: Boolean = false,
+        clearReconnect: Boolean = false
     ) {
         val duration = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
         val position = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val buffered = exoPlayer.bufferedPosition.coerceAtLeast(position)
+        lastKnownPositionMs = position
         var chapterChanged = false
 
         stateStore.update { state ->
@@ -413,7 +523,10 @@ class PlaybackSessionManager(
             state.copy(
                 status = statusOverride ?: state.status,
                 isPlaying = exoPlayer.isPlaying,
+                isReconnecting = if (clearReconnect) false else state.isReconnecting,
+                reconnectAttempt = if (clearReconnect) 0 else state.reconnectAttempt,
                 currentPositionMs = position,
+                bufferedPositionMs = buffered,
                 durationMs = resolvedDuration,
                 activeChapterIndex = activeIdx,
                 errorMessage = if (clearError) null else state.errorMessage
@@ -466,8 +579,11 @@ class PlaybackSessionManager(
     }
 
     private companion object {
+        const val TAG = "PlaybackSession"
         const val POSITION_POLL_INTERVAL_MS = 500L
         const val AUTO_SAVE_INTERVAL_MS = 5_000L
         const val PITCH_NORMAL = 1.0f
+        const val MAX_SERVICE_RECONNECT_ATTEMPTS = 12
+        const val FALLBACK_RECONNECT_DELAY_MS = 4_000L
     }
 }

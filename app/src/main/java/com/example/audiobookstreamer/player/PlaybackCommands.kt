@@ -11,6 +11,7 @@ object PlaybackCommands {
     const val ACTION_PREVIOUS_CHAPTER = "com.example.audiobookstreamer.action.PREVIOUS_CHAPTER"
     const val ACTION_NEXT_CHAPTER = "com.example.audiobookstreamer.action.NEXT_CHAPTER"
     const val ACTION_PERSIST_PROGRESS = "com.example.audiobookstreamer.action.PERSIST_PROGRESS"
+    const val ACTION_CLEAR_CACHE = "com.example.audiobookstreamer.action.CLEAR_CACHE"
 
     const val EXTRA_FILE_PATH = "extra_file_path"
     const val EXTRA_DISPLAY_NAME = "extra_display_name"
@@ -20,12 +21,14 @@ object PlaybackCommands {
     val COMMAND_PREVIOUS_CHAPTER = SessionCommand(ACTION_PREVIOUS_CHAPTER, Bundle.EMPTY)
     val COMMAND_NEXT_CHAPTER = SessionCommand(ACTION_NEXT_CHAPTER, Bundle.EMPTY)
     val COMMAND_PERSIST_PROGRESS = SessionCommand(ACTION_PERSIST_PROGRESS, Bundle.EMPTY)
+    val COMMAND_CLEAR_CACHE = SessionCommand(ACTION_CLEAR_CACHE, Bundle.EMPTY)
 
     val ALL_CUSTOM_COMMANDS: List<SessionCommand> = listOf(
         COMMAND_LOAD_BOOK,
         COMMAND_PREVIOUS_CHAPTER,
         COMMAND_NEXT_CHAPTER,
-        COMMAND_PERSIST_PROGRESS
+        COMMAND_PERSIST_PROGRESS,
+        COMMAND_CLEAR_CACHE
     )
 
     fun buildLoadBookArgs(
