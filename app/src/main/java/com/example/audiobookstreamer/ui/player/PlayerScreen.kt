@@ -31,9 +31,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.data.db.BookProgressEntity
 import com.example.audiobookstreamer.player.ChapterLoadState
+import com.example.audiobookstreamer.player.ChapterNavigator
 import com.example.audiobookstreamer.player.PlaybackSpeedConfig
 import com.example.audiobookstreamer.player.PlaybackStatus
 import com.example.audiobookstreamer.player.PlayerUiState
+import com.example.audiobookstreamer.player.SeekerWindow
 import com.example.audiobookstreamer.ui.common.FileSizeFormatter
 import com.example.audiobookstreamer.ui.common.TimeFormatter
 
@@ -60,21 +62,36 @@ fun PlayerScreen(
 ) {
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
+    var scrubWindow by remember { mutableStateOf<SeekerWindow?>(null) }
     var showChapterSheet by rememberSaveable { mutableStateOf(false) }
     var showSpeedSheet by rememberSaveable { mutableStateOf(false) }
 
-    val durationMs = playerState.durationMs
-    val currentMs = if (isScrubbing && durationMs > 0L) {
-        (scrubFraction * durationMs).toLong()
+    val liveWindow = remember(
+        playerState.chapters,
+        playerState.activeChapterIndex,
+        playerState.durationMs
+    ) {
+        ChapterNavigator.resolveSeekerWindow(
+            chapters = playerState.chapters,
+            activeChapterIndex = playerState.activeChapterIndex,
+            totalDurationMs = playerState.durationMs
+        )
+    }
+    val activeWindow = if (isScrubbing) (scrubWindow ?: liveWindow) else liveWindow
+    val bookCurrentMs = if (isScrubbing) {
+        activeWindow.bookPositionForFraction(scrubFraction)
     } else {
         playerState.currentPositionMs
     }
+    val displayWindowPositionMs = if (isScrubbing) {
+        (bookCurrentMs - activeWindow.startMs).coerceAtLeast(0L)
+    } else {
+        activeWindow.positionInWindowMs(playerState.currentPositionMs)
+    }
     val sliderValue = if (isScrubbing) {
         scrubFraction
-    } else if (durationMs > 0L) {
-        (playerState.currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     } else {
-        0f
+        activeWindow.fractionForBookPosition(playerState.currentPositionMs)
     }
 
     Column(
@@ -199,7 +216,7 @@ fun PlayerScreen(
                     }
                 )
 
-                val bufferedAheadMs = (playerState.bufferedPositionMs - currentMs).coerceAtLeast(0L)
+                val bufferedAheadMs = (playerState.bufferedPositionMs - bookCurrentMs).coerceAtLeast(0L)
                 if (bufferedAheadMs > 0L && playerState.durationMs > 0L) {
                     Text(
                         text = "Buffer ke depan: ${TimeFormatter.formatMs(bufferedAheadMs)}",
@@ -235,16 +252,21 @@ fun PlayerScreen(
                 Slider(
                     value = sliderValue,
                     onValueChange = { newValue ->
-                        isScrubbing = true
-                        scrubFraction = newValue
+                        if (!isScrubbing) {
+                            scrubWindow = liveWindow
+                            isScrubbing = true
+                        }
+                        scrubFraction = newValue.coerceIn(0f, 1f)
                     },
                     onValueChangeFinished = {
-                        if (durationMs > 0L) {
-                            onSeekTo((scrubFraction * durationMs).toLong())
+                        val targetWindow = scrubWindow ?: liveWindow
+                        if (targetWindow.durationMs > 0L) {
+                            onSeekTo(targetWindow.bookPositionForFraction(scrubFraction))
                         }
                         isScrubbing = false
+                        scrubWindow = null
                     },
-                    enabled = durationMs > 0L,
+                    enabled = activeWindow.durationMs > 0L,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -254,11 +276,22 @@ fun PlayerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = TimeFormatter.formatMs(currentMs),
+                        text = TimeFormatter.formatMs(displayWindowPositionMs),
                         style = MaterialTheme.typography.bodySmall
                     )
+                    if (activeWindow.isChapterScoped && playerState.durationMs > 0L) {
+                        Text(
+                            text = "Total ${TimeFormatter.formatMs(bookCurrentMs)} / ${TimeFormatter.formatMs(playerState.durationMs)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Text(
-                        text = if (durationMs > 0L) TimeFormatter.formatMs(durationMs) else "--:--",
+                        text = if (activeWindow.durationMs > 0L) {
+                            TimeFormatter.formatMs(activeWindow.durationMs)
+                        } else {
+                            "--:--"
+                        },
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
