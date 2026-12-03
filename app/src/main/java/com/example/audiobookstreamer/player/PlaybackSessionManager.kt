@@ -62,11 +62,16 @@ class PlaybackSessionManager(
     private var lastNotifiedChapterIndex: Int? = null
     private var lastKnownPositionMs: Long = 0L
 
+    private val transferTracker = NetworkTransferTracker { stats ->
+        stateStore.update { it.copy(transferStats = stats) }
+    }
+
     private val exoPlayer: ExoPlayer = StreamingPlayerFactory.create(
         context = appContext,
         settingsProvider = settingsProvider,
         mediaCacheManager = mediaCacheManager,
         maxCacheSizeMb = settingsProvider().maxCacheSizeMb,
+        transferTracker = transferTracker,
         onRangeDiagnostics = { diagnostics ->
             stateStore.update {
                 it.copy(
@@ -239,6 +244,7 @@ class PlaybackSessionManager(
             hasReachedReadyForCurrentBook = false
             lastNotifiedChapterIndex = null
             lastKnownPositionMs = 0L
+            transferTracker.reset()
 
             val savedProgress = progressRepository.getProgress(bookId)
             val resumeMs = ResumePositionCalculator.computeResumePositionMs(

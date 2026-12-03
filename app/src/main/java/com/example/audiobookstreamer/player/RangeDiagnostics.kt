@@ -14,6 +14,7 @@ data class RangeDiagnostics(
     val lastRequestRange: String? = null,
     val lastContentRange: String? = null,
     val acceptRanges: String? = null,
+    val protocol: String? = null,
     val hasSeen206: Boolean = false
 ) {
     val isRangeSupported: Boolean
@@ -45,13 +46,14 @@ class RangeTrackingInterceptor(
             lastRequestRange = requestRange,
             lastContentRange = response.header("Content-Range"),
             acceptRanges = response.header("Accept-Ranges"),
+            protocol = response.protocol.toString(),
             hasSeen206 = seen206
         )
         onDiagnosticsUpdated(diagnostics)
 
         Log.i(
             TAG,
-            "#${diagnostics.requestCount} HTTP ${request.method} ${request.url.encodedPath} -> ${response.code} " +
+            "#${diagnostics.requestCount} HTTP ${request.method} (${diagnostics.protocol}) ${request.url.encodedPath} -> ${response.code} " +
                 "(Range=${requestRange ?: "none"}, Content-Range=${diagnostics.lastContentRange ?: "none"}, " +
                 "Accept-Ranges=${diagnostics.acceptRanges ?: "none"}, Content-Length=${response.header("Content-Length") ?: "unknown"})"
         )

@@ -14,8 +14,8 @@ object CacheConfig {
 
     const val MIN_BUFFER_MS = 180_000 // 3 minutes ahead
     const val MAX_BUFFER_MS = 240_000 // 4 minutes ahead
-    const val BUFFER_FOR_PLAYBACK_MS = 1_500
-    const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 3_000
+    const val BUFFER_FOR_PLAYBACK_MS = 1_000
+    const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2_000
     const val TARGET_BUFFER_BYTES = 8 * 1024 * 1024 // 8 MB RAM cap for low-RAM devices
     const val BACK_BUFFER_MS = 30_000
 

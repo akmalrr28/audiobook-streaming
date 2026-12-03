@@ -10,13 +10,15 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp4.Mp4Extractor
 import com.example.audiobookstreamer.data.model.WebDavSettings
-import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
+import com.example.audiobookstreamer.data.webdav.WebDavNetworkPool
 
 /**
- * Builds ExoPlayer instances backed by [CacheDataSource] (LRU [SimpleCache]) + [OkHttpDataSource],
- * long-forward [DefaultLoadControl], exponential-backoff retry policy, wake lock, and audio focus.
+ * Builds ExoPlayer instances backed by [CacheDataSource] (LRU [SimpleCache]) + [OkHttpDataSource]
+ * sharing [WebDavNetworkPool] (HTTP/1.1 + persistent connections), long-forward [DefaultLoadControl],
+ * exponential-backoff retry policy, wake lock, and audio focus.
  */
 object StreamingPlayerFactory {
 
@@ -26,17 +28,18 @@ object StreamingPlayerFactory {
         settingsProvider: () -> WebDavSettings,
         mediaCacheManager: MediaCacheManager,
         maxCacheSizeMb: Int,
+        transferTracker: NetworkTransferTracker,
         onRangeDiagnostics: (RangeDiagnostics) -> Unit,
         onTransientLoadError: (attempt: Int, delayMs: Long) -> Unit
     ): ExoPlayer {
-        val okHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+        val okHttpClient = WebDavNetworkPool.baseClient.newBuilder()
             .addInterceptor(BasicAuthInterceptor(settingsProvider))
             .addNetworkInterceptor(RangeTrackingInterceptor(onDiagnosticsUpdated = onRangeDiagnostics))
             .build()
 
         val httpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
+            .setTransferListener(transferTracker)
+
         val cache = mediaCacheManager.getOrCreateCache(maxCacheSizeMb)
         val cacheDataSourceFactory = CacheDataSource.Factory()
             .setCache(cache)
@@ -47,7 +50,10 @@ object StreamingPlayerFactory {
             onTransientError = onTransientLoadError
         )
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(context)
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setMp4ExtractorFlags(Mp4Extractor.FLAG_DISABLE_ARTWORK_METADATA)
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(context, extractorsFactory)
             .setDataSourceFactory(cacheDataSourceFactory)
             .setLoadErrorHandlingPolicy(loadErrorPolicy)
 

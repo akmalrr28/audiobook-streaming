@@ -11,7 +11,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 sealed interface ChapterFetchResult {
     data class Loaded(val bookChapters: BookChapters) : ChapterFetchResult
@@ -23,10 +22,7 @@ sealed interface ChapterFetchResult {
  * Fetches optional `<basename>.chapters.json` sidecar files over WebDAV.
  */
 class ChapterClient(
-    private val baseOkHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
+    private val baseOkHttpClient: OkHttpClient = WebDavNetworkPool.baseClient
 ) {
 
     suspend fun fetchChapters(

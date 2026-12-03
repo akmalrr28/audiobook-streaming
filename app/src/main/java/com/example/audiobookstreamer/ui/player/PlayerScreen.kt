@@ -32,6 +32,7 @@ import com.example.audiobookstreamer.player.ChapterLoadState
 import com.example.audiobookstreamer.player.PlaybackSpeedConfig
 import com.example.audiobookstreamer.player.PlaybackStatus
 import com.example.audiobookstreamer.player.PlayerUiState
+import com.example.audiobookstreamer.ui.common.FileSizeFormatter
 import com.example.audiobookstreamer.ui.common.TimeFormatter
 
 /**
@@ -181,6 +182,21 @@ fun PlayerScreen(
                 if (bufferedAheadMs > 0L && playerState.durationMs > 0L) {
                     Text(
                         text = "Buffer ke depan: ${TimeFormatter.formatMs(bufferedAheadMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if ((playerState.status == PlaybackStatus.LOADING ||
+                        playerState.status == PlaybackStatus.BUFFERING) &&
+                    playerState.transferStats.totalBytesDownloaded > 0L
+                ) {
+                    val downloadedText = FileSizeFormatter.format(playerState.transferStats.totalBytesDownloaded)
+                    val speedText = if (playerState.transferStats.bytesPerSecond > 0L) {
+                        " • ${FileSizeFormatter.format(playerState.transferStats.bytesPerSecond)}/s"
+                    } else {
+                        ""
+                    }
+                    Text(
+                        text = "Mengunduh data awal: $downloadedText$speedText",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

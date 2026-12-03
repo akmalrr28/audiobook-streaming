@@ -6,13 +6,11 @@ import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.player.BasicAuthInterceptor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 /**
  * Typed outcomes for WebDAV directory listing errors.
@@ -33,10 +31,7 @@ sealed class WebDavException(message: String, cause: Throwable? = null) : Except
  * Queries WebDAV collections using PROPFIND (Depth: 1) with Basic authentication.
  */
 class WebDavClient(
-    private val baseOkHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
+    private val baseOkHttpClient: OkHttpClient = WebDavNetworkPool.baseClient
 ) {
 
     suspend fun listDirectory(
