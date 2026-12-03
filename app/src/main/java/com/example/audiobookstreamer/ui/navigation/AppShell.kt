@@ -45,6 +45,7 @@ fun AppShell(
     val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
     val settingsForm by settingsViewModel.formState.collectAsStateWithLifecycle()
     val playerState by playerViewModel.playerState.collectAsStateWithLifecycle()
+    val lastPlayedBook by playerViewModel.lastPlayedBook.collectAsStateWithLifecycle()
     val savedSettings by playerViewModel.settingsState.collectAsStateWithLifecycle()
     val filePathInput by playerViewModel.filePathInput.collectAsStateWithLifecycle()
 
@@ -98,8 +99,10 @@ fun AppShell(
                     filePathInput = filePathInput,
                     hasCredentials = savedSettings.hasCredentials,
                     playerState = playerState,
+                    lastPlayedBook = lastPlayedBook,
                     onFilePathChange = playerViewModel::onFilePathChange,
                     onStartStreaming = playerViewModel::startStreaming,
+                    onResumeLastPlayed = playerViewModel::resumeBook,
                     onTogglePlayPause = playerViewModel::togglePlayPause,
                     onSeekTo = playerViewModel::seekTo,
                     onPreviousChapter = playerViewModel::previousChapter,

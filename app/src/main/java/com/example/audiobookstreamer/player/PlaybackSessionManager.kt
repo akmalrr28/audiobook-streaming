@@ -61,6 +61,7 @@ class PlaybackSessionManager(
     private var hasReachedReadyForCurrentBook: Boolean = false
     private var lastNotifiedChapterIndex: Int? = null
     private var lastKnownPositionMs: Long = 0L
+    private var serviceReconnectAttempt: Int = 0
 
     private val transferTracker = NetworkTransferTracker { stats ->
         stateStore.update { it.copy(transferStats = stats) }
@@ -104,6 +105,7 @@ class PlaybackSessionManager(
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) {
                 hasReachedReadyForCurrentBook = true
+                serviceReconnectAttempt = 0
                 reconnectJob?.cancel()
                 mediaCacheManager.refreshCacheSize()
             }
@@ -127,10 +129,7 @@ class PlaybackSessionManager(
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             stateStore.update {
-                it.copy(
-                    isPlaying = isPlaying,
-                    isReconnecting = if (isPlaying) it.isReconnecting else it.isReconnecting
-                )
+                it.copy(isPlaying = isPlaying)
             }
             if (isPlaying) {
                 startPositionTicker()
@@ -244,6 +243,7 @@ class PlaybackSessionManager(
             hasReachedReadyForCurrentBook = false
             lastNotifiedChapterIndex = null
             lastKnownPositionMs = 0L
+            serviceReconnectAttempt = 0
             transferTracker.reset()
 
             val savedProgress = progressRepository.getProgress(bookId)
@@ -369,39 +369,42 @@ class PlaybackSessionManager(
 
     private fun scheduleAutomaticReconnect() {
         if (reconnectJob?.isActive == true) return
-        val resumeAtMs = exoPlayer.currentPosition.takeIf { it > 0L } ?: lastKnownPositionMs
-        reconnectJob = scope.launch {
-            for (attempt in 1..MAX_SERVICE_RECONNECT_ATTEMPTS) {
-                stateStore.update {
-                    it.copy(
-                        status = PlaybackStatus.RECONNECTING,
-                        isPlaying = false,
-                        isReconnecting = true,
-                        reconnectAttempt = attempt,
-                        errorMessage = null
-                    )
-                }
-                val delayMs = RetryBackoffPolicy.calculateRetryDelayMs(
-                    errorCount = attempt,
-                    isPermanentError = false
-                ).takeIf { it != C.TIME_UNSET } ?: FALLBACK_RECONNECT_DELAY_MS
-                Log.w(TAG, "Playback error recovery attempt #$attempt in ${delayMs}ms")
-                delay(delayMs)
-                if (!isActive || activeBookId == null) return@launch
-
-                exoPlayer.seekTo(resumeAtMs.coerceAtLeast(0L))
-                exoPlayer.prepare()
-                exoPlayer.playWhenReady = true
-                return@launch
-            }
+        val nextAttempt = serviceReconnectAttempt + 1
+        if (nextAttempt > MAX_SERVICE_RECONNECT_ATTEMPTS) {
             stateStore.update {
                 it.copy(
                     status = PlaybackStatus.ERROR,
                     isPlaying = false,
                     isReconnecting = false,
+                    reconnectAttempt = 0,
                     errorMessage = "Koneksi terputus terlalu lama. Ketuk Muat & Putar untuk mencoba lagi."
                 )
             }
+            return
+        }
+        serviceReconnectAttempt = nextAttempt
+        val resumeAtMs = exoPlayer.currentPosition.takeIf { it > 0L } ?: lastKnownPositionMs
+        reconnectJob = scope.launch {
+            stateStore.update {
+                it.copy(
+                    status = PlaybackStatus.RECONNECTING,
+                    isPlaying = false,
+                    isReconnecting = true,
+                    reconnectAttempt = nextAttempt,
+                    errorMessage = null
+                )
+            }
+            val delayMs = RetryBackoffPolicy.calculateRetryDelayMs(
+                errorCount = nextAttempt,
+                isPermanentError = false
+            ).takeIf { it != C.TIME_UNSET } ?: FALLBACK_RECONNECT_DELAY_MS
+            Log.w(TAG, "Playback error recovery attempt #$nextAttempt in ${delayMs}ms")
+            delay(delayMs)
+            if (!isActive || activeBookId == null) return@launch
+
+            exoPlayer.seekTo(resumeAtMs.coerceAtLeast(0L))
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
         }
     }
 

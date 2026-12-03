@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
         PlayerViewModel.Factory(
             applicationContext,
             app.settingsRepository,
+            app.progressRepository,
             app.mediaCacheManager,
             app.playbackStateStore
         )

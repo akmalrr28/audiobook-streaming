@@ -15,6 +15,7 @@ import com.example.audiobookstreamer.data.db.BookProgressEntity
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
+import com.example.audiobookstreamer.data.progress.ProgressRepository
 import com.example.audiobookstreamer.player.AudiobookPlaybackService
 import com.example.audiobookstreamer.player.MediaCacheManager
 import com.example.audiobookstreamer.player.PlaybackCommands
@@ -38,6 +39,7 @@ import kotlinx.coroutines.withContext
 class PlayerViewModel(
     context: Context,
     private val settingsRepository: SettingsRepository,
+    progressRepository: ProgressRepository,
     private val mediaCacheManager: MediaCacheManager,
     playbackStateStore: PlaybackStateStore
 ) : ViewModel() {
@@ -47,6 +49,12 @@ class PlayerViewModel(
     private var mediaController: MediaController? = null
 
     val playerState: StateFlow<PlayerUiState> = playbackStateStore.uiState
+
+    val lastPlayedBook: StateFlow<BookProgressEntity?> = progressRepository.observeLastPlayed().stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = null
+    )
 
     val settingsState: StateFlow<WebDavSettings> = settingsRepository.settingsFlow.stateIn(
         scope = viewModelScope,
@@ -234,6 +242,7 @@ class PlayerViewModel(
     class Factory(
         private val context: Context,
         private val settingsRepository: SettingsRepository,
+        private val progressRepository: ProgressRepository,
         private val mediaCacheManager: MediaCacheManager,
         private val playbackStateStore: PlaybackStateStore
     ) : ViewModelProvider.Factory {
@@ -242,6 +251,7 @@ class PlayerViewModel(
             return PlayerViewModel(
                 context.applicationContext,
                 settingsRepository,
+                progressRepository,
                 mediaCacheManager,
                 playbackStateStore
             ) as T

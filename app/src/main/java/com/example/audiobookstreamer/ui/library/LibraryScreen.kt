@@ -67,18 +67,18 @@ fun LibraryScreen(
         }
 
         val lastPlayed = uiState.lastPlayedBook
-        if (lastPlayed != null) {
-            LastPlayedCard(
-                book = lastPlayed,
-                onResume = { onResumeLastPlayed(lastPlayed) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-            )
-        }
 
         when {
             uiState.isLoading && uiState.items.isEmpty() -> {
+                if (lastPlayed != null) {
+                    LastPlayedCard(
+                        book = lastPlayed,
+                        onResume = { onResumeLastPlayed(lastPlayed) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -97,6 +97,15 @@ fun LibraryScreen(
             }
 
             uiState.errorMessage != null -> {
+                if (lastPlayed != null) {
+                    LastPlayedCard(
+                        book = lastPlayed,
+                        onResume = { onResumeLastPlayed(lastPlayed) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
                 LibraryErrorState(
                     message = uiState.errorMessage,
                     errorType = uiState.errorType,
@@ -107,6 +116,15 @@ fun LibraryScreen(
             }
 
             uiState.items.isEmpty() -> {
+                if (lastPlayed != null) {
+                    LastPlayedCard(
+                        book = lastPlayed,
+                        onResume = { onResumeLastPlayed(lastPlayed) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
                 LibraryEmptyState(
                     onRefresh = onRefresh,
                     modifier = Modifier.fillMaxSize()
@@ -119,6 +137,17 @@ fun LibraryScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (lastPlayed != null) {
+                        item(key = "last_played") {
+                            LastPlayedCard(
+                                book = lastPlayed,
+                                onResume = { onResumeLastPlayed(lastPlayed) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 6.dp)
+                            )
+                        }
+                    }
                     items(
                         items = uiState.items,
                         key = { it.url }

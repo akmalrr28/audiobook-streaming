@@ -23,11 +23,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.audiobookstreamer.data.db.BookProgressEntity
 import com.example.audiobookstreamer.player.ChapterLoadState
 import com.example.audiobookstreamer.player.PlaybackSpeedConfig
 import com.example.audiobookstreamer.player.PlaybackStatus
@@ -44,8 +46,10 @@ fun PlayerScreen(
     filePathInput: String,
     hasCredentials: Boolean,
     playerState: PlayerUiState,
+    lastPlayedBook: BookProgressEntity?,
     onFilePathChange: (String) -> Unit,
     onStartStreaming: () -> Unit,
+    onResumeLastPlayed: (BookProgressEntity) -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onPreviousChapter: () -> Unit,
@@ -56,8 +60,8 @@ fun PlayerScreen(
 ) {
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
-    var showChapterSheet by remember { mutableStateOf(false) }
-    var showSpeedSheet by remember { mutableStateOf(false) }
+    var showChapterSheet by rememberSaveable { mutableStateOf(false) }
+    var showSpeedSheet by rememberSaveable { mutableStateOf(false) }
 
     val durationMs = playerState.durationMs
     val currentMs = if (isScrubbing && durationMs > 0L) {
@@ -122,6 +126,23 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("Muat & Putar")
+        }
+
+        if (playerState.status == PlaybackStatus.IDLE &&
+            playerState.activeBookTitle.isBlank() &&
+            lastPlayedBook != null &&
+            hasCredentials
+        ) {
+            OutlinedButton(
+                onClick = { onResumeLastPlayed(lastPlayedBook) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Lanjutkan: ${lastPlayedBook.title} (${TimeFormatter.formatMs(lastPlayedBook.positionMs)})",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         Card(
