@@ -5,6 +5,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -40,11 +41,17 @@ object StreamingPlayerFactory {
         val httpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
             .setTransferListener(transferTracker)
 
-        val cache = mediaCacheManager.getOrCreateCache(maxCacheSizeMb)
-        val cacheDataSourceFactory = CacheDataSource.Factory()
-            .setCache(cache)
-            .setUpstreamDataSourceFactory(httpDataSourceFactory)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        // Resolve live SimpleCache per DataSource open so clearAllCache()/reconfigureIfIdle()
+        // never leave ExoPlayer holding a released SimpleCache instance.
+        mediaCacheManager.getOrCreateCache(maxCacheSizeMb)
+        val cacheDataSourceFactory = DataSource.Factory {
+            val activeCache = mediaCacheManager.getOrCreateCache(settingsProvider().maxCacheSizeMb)
+            CacheDataSource.Factory()
+                .setCache(activeCache)
+                .setUpstreamDataSourceFactory(httpDataSourceFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                .createDataSource()
+        }
 
         val loadErrorPolicy = AudiobookLoadErrorHandlingPolicy(
             onTransientError = onTransientLoadError

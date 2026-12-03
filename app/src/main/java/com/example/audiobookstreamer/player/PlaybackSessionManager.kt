@@ -336,6 +336,7 @@ class PlaybackSessionManager(
     fun clearCacheSafely() {
         persistProgressNow()
         reconnectJob?.cancel()
+        reconnectJob = null
         loadJob?.cancel()
         chapterFetchJob?.cancel()
         stopPositionTicker()
@@ -343,10 +344,14 @@ class PlaybackSessionManager(
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
         activeBookId = null
+        activeRelativePath = ""
         hasReachedReadyForCurrentBook = false
         lastNotifiedChapterIndex = null
+        lastKnownPositionMs = 0L
+        serviceReconnectAttempt = 0
         sidecarLoaded = false
         embeddedChapters = emptyList()
+        transferTracker.reset()
         mediaCacheManager.clearAllCache()
         stateStore.set(PlayerUiState())
         sessionPlayer.refreshChapterControls()

@@ -31,7 +31,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * Connects the Compose player UI to [AudiobookPlaybackService] via Media3 [MediaController].
@@ -183,7 +186,20 @@ class PlayerViewModel(
     suspend fun clearPlaybackCache() {
         val controller = mediaController
         if (controller != null && controller.isConnected) {
-            controller.sendCustomCommand(PlaybackCommands.COMMAND_CLEAR_CACHE, Bundle.EMPTY)
+            val future = controller.sendCustomCommand(PlaybackCommands.COMMAND_CLEAR_CACHE, Bundle.EMPTY)
+            suspendCancellableCoroutine<Unit> { cont ->
+                future.addListener(
+                    {
+                        try {
+                            future.get()
+                            cont.resume(Unit)
+                        } catch (e: Exception) {
+                            cont.resumeWithException(e)
+                        }
+                    },
+                    ContextCompat.getMainExecutor(appContext)
+                )
+            }
         } else {
             withContext(Dispatchers.IO) {
                 mediaCacheManager.clearAllCache()
