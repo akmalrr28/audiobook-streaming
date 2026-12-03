@@ -10,12 +10,15 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.audiobookstreamer.data.model.WebDavSettings
+import com.example.audiobookstreamer.data.progress.ProgressRepository
+import com.example.audiobookstreamer.data.progress.ResumePositionCalculator
 import com.example.audiobookstreamer.data.webdav.ChapterClient
 import com.example.audiobookstreamer.data.webdav.ChapterFetchResult
 import com.example.audiobookstreamer.data.webdav.WebDavUrlResolver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -26,12 +29,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
- * Controls ExoPlayer lifecycle and optional chapter sidecar loading for WebDAV streaming.
+ * Controls ExoPlayer lifecycle, sidecar chapter loading, and Room progress persistence.
  */
 class SingleFilePlayerController(
     context: Context,
+    private val progressRepository: ProgressRepository,
     private val chapterClient: ChapterClient = ChapterClient()
 ) {
     private val appContext = context.applicationContext
@@ -42,10 +47,20 @@ class SingleFilePlayerController(
 
     private var player: ExoPlayer? = null
     private var positionTickerJob: Job? = null
+    private var autoSaveJob: Job? = null
     private var chapterFetchJob: Job? = null
+    private var loadJob: Job? = null
+
+    private var activeBookId: String? = null
+    private var activeRelativePath: String = ""
+    private var activePlaybackSpeed: Float = 1.0f
+    private var hasReachedReadyForCurrentBook: Boolean = false
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) {
+                hasReachedReadyForCurrentBook = true
+            }
             val status = when (playbackState) {
                 Player.STATE_IDLE -> PlaybackStatus.IDLE
                 Player.STATE_BUFFERING -> PlaybackStatus.BUFFERING
@@ -54,20 +69,28 @@ class SingleFilePlayerController(
                 else -> PlaybackStatus.IDLE
             }
             updatePlayerMetrics(statusOverride = status, clearError = playbackState != Player.STATE_IDLE)
+            if (playbackState == Player.STATE_ENDED) {
+                persistProgressNow()
+            }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _uiState.update { it.copy(isPlaying = isPlaying) }
             if (isPlaying) {
                 startPositionTicker()
+                startAutoSaveTicker()
             } else {
                 stopPositionTicker()
+                stopAutoSaveTicker()
                 updatePlayerMetrics()
+                persistProgressNow()
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
             stopPositionTicker()
+            stopAutoSaveTicker()
+            persistProgressNow()
             _uiState.update {
                 it.copy(
                     status = PlaybackStatus.ERROR,
@@ -78,7 +101,12 @@ class SingleFilePlayerController(
         }
     }
 
-    fun loadAndPlay(settings: WebDavSettings, filePath: String) {
+    fun loadAndPlay(
+        settings: WebDavSettings,
+        filePath: String,
+        displayNameOverride: String? = null,
+        relativePathOverride: String? = null
+    ) {
         if (!settings.hasCredentials) {
             _uiState.update {
                 it.copy(
@@ -99,31 +127,63 @@ class SingleFilePlayerController(
             return
         }
 
+        persistProgressNow()
+        loadJob?.cancel()
         releasePlayerInstance()
 
-        val displayTitle = resolvedUrl.pathSegments.lastOrNull { it.isNotEmpty() } ?: filePath
+        val bookId = resolvedUrl.toString()
+        val displayTitle = displayNameOverride?.takeIf { it.isNotBlank() }
+            ?: resolvedUrl.pathSegments.lastOrNull { it.isNotEmpty() }
+            ?: filePath
+        val resolvedRelativePath = relativePathOverride?.takeIf { it.isNotBlank() }
+            ?: settings.baseUrl.trim().toHttpUrlOrNull()?.let { base ->
+                WebDavUrlResolver.computeRelativePath(base, resolvedUrl)
+            }.orEmpty()
+
+        activeBookId = bookId
+        activeRelativePath = resolvedRelativePath
+        activePlaybackSpeed = 1.0f
+        hasReachedReadyForCurrentBook = false
+
         _uiState.value = PlayerUiState(
             status = PlaybackStatus.LOADING,
             activeBookTitle = displayTitle,
             chapterLoadState = ChapterLoadState.LOADING
         )
 
-        val newPlayer = StreamingPlayerFactory.create(
-            context = appContext,
-            settings = settings,
-            onRangeDiagnostics = { diagnostics ->
-                _uiState.update { state ->
-                    state.copy(rangeDiagnostics = diagnostics)
-                }
-            }
-        )
-        player = newPlayer
-        newPlayer.addListener(playerListener)
-        newPlayer.setMediaItem(MediaItem.fromUri(resolvedUrl.toString()))
-        newPlayer.prepare()
-        newPlayer.playWhenReady = true
+        loadJob = scope.launch {
+            val savedProgress = progressRepository.getProgress(bookId)
+            val resumeMs = ResumePositionCalculator.computeResumePositionMs(
+                savedPositionMs = savedProgress?.positionMs ?: 0L,
+                durationMs = savedProgress?.durationMs?.takeIf { it > 0L }
+            )
+            activePlaybackSpeed = savedProgress?.playbackSpeed ?: 1.0f
 
-        loadSidecarChapters(settings, resolvedUrl)
+            _uiState.update { state ->
+                state.copy(
+                    activeBookTitle = savedProgress?.title?.takeIf { it.isNotBlank() } ?: displayTitle,
+                    currentPositionMs = resumeMs,
+                    durationMs = savedProgress?.durationMs?.coerceAtLeast(0L) ?: 0L
+                )
+            }
+
+            val newPlayer = StreamingPlayerFactory.create(
+                context = appContext,
+                settings = settings,
+                onRangeDiagnostics = { diagnostics ->
+                    _uiState.update { state ->
+                        state.copy(rangeDiagnostics = diagnostics)
+                    }
+                }
+            )
+            player = newPlayer
+            newPlayer.addListener(playerListener)
+            newPlayer.setMediaItem(MediaItem.fromUri(bookId), resumeMs)
+            newPlayer.prepare()
+            newPlayer.playWhenReady = true
+
+            loadSidecarChapters(settings, resolvedUrl)
+        }
     }
 
     fun togglePlayPause() {
@@ -153,6 +213,7 @@ class SingleFilePlayerController(
                 activeChapterIndex = ChapterNavigator.findActiveChapterIndex(state.chapters, clamped)
             )
         }
+        persistProgressNow(positionOverrideMs = clamped)
     }
 
     fun previousChapter() {
@@ -167,9 +228,35 @@ class SingleFilePlayerController(
         seekTo(targetMs)
     }
 
+    fun persistProgressNow(positionOverrideMs: Long? = null) {
+        val bookId = activeBookId ?: return
+        val currentPlayer = player ?: return
+        if (!hasReachedReadyForCurrentBook) return
+
+        val snapshot = _uiState.value
+        val positionMs = (positionOverrideMs ?: currentPlayer.currentPosition).coerceAtLeast(0L)
+        val durationMs = currentPlayer.duration
+            .takeIf { it != C.TIME_UNSET && it > 0L }
+            ?: snapshot.durationMs
+
+        scope.launch(NonCancellable) {
+            progressRepository.saveProgress(
+                bookId = bookId,
+                title = snapshot.activeBookTitle,
+                relativePath = activeRelativePath,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                playbackSpeed = activePlaybackSpeed
+            )
+        }
+    }
+
     fun release() {
+        persistProgressNow()
+        loadJob?.cancel()
         chapterFetchJob?.cancel()
         stopPositionTicker()
+        stopAutoSaveTicker()
         releasePlayerInstance()
         scope.cancel()
     }
@@ -221,11 +308,13 @@ class SingleFilePlayerController(
         chapterFetchJob?.cancel()
         chapterFetchJob = null
         stopPositionTicker()
+        stopAutoSaveTicker()
         player?.let { existing ->
             existing.removeListener(playerListener)
             existing.release()
         }
         player = null
+        hasReachedReadyForCurrentBook = false
     }
 
     private fun startPositionTicker() {
@@ -241,6 +330,21 @@ class SingleFilePlayerController(
     private fun stopPositionTicker() {
         positionTickerJob?.cancel()
         positionTickerJob = null
+    }
+
+    private fun startAutoSaveTicker() {
+        if (autoSaveJob?.isActive == true) return
+        autoSaveJob = scope.launch {
+            while (isActive) {
+                delay(AUTO_SAVE_INTERVAL_MS)
+                persistProgressNow()
+            }
+        }
+    }
+
+    private fun stopAutoSaveTicker() {
+        autoSaveJob?.cancel()
+        autoSaveJob = null
     }
 
     private fun updatePlayerMetrics(
@@ -280,5 +384,6 @@ class SingleFilePlayerController(
 
     private companion object {
         const val POSITION_POLL_INTERVAL_MS = 500L
+        const val AUTO_SAVE_INTERVAL_MS = 5_000L
     }
 }

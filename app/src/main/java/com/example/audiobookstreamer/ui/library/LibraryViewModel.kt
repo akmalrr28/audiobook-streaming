@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
+import com.example.audiobookstreamer.data.progress.ProgressRepository
 import com.example.audiobookstreamer.data.webdav.WebDavClient
 import com.example.audiobookstreamer.data.webdav.WebDavException
 import com.example.audiobookstreamer.data.webdav.WebDavUrlResolver
@@ -18,11 +19,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Manages WebDAV folder traversal and directory listing state.
+ * Manages WebDAV folder traversal, directory listing state, and saved playback progress.
  */
 class LibraryViewModel(
     private val settingsRepository: SettingsRepository,
-    private val webDavClient: WebDavClient
+    private val webDavClient: WebDavClient,
+    private val progressRepository: ProgressRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LibraryUiState())
@@ -32,6 +34,16 @@ class LibraryViewModel(
     private var loadJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            progressRepository.observeLastPlayed().collect { lastPlayed ->
+                _uiState.update { it.copy(lastPlayedBook = lastPlayed) }
+            }
+        }
+        viewModelScope.launch {
+            progressRepository.observeAllByBookId().collect { progressMap ->
+                _uiState.update { it.copy(progressByBookId = progressMap) }
+            }
+        }
         viewModelScope.launch {
             settingsRepository.settingsFlow
                 .distinctUntilChangedBy { Triple(it.baseUrl, it.username, it.password) }
@@ -87,33 +99,42 @@ class LibraryViewModel(
     private fun resetToRootAndLoad(settings: WebDavSettings) {
         if (!settings.hasCredentials) {
             loadJob?.cancel()
-            _uiState.value = LibraryUiState(
-                breadcrumbs = emptyList(),
-                items = emptyList(),
-                isLoading = false,
-                errorMessage = "Lengkapi URL WebDAV, username, dan App Password di Pengaturan untuk melihat pustaka.",
-                errorType = LibraryErrorType.MISSING_CREDENTIALS
-            )
+            _uiState.update { state ->
+                state.copy(
+                    breadcrumbs = emptyList(),
+                    items = emptyList(),
+                    isLoading = false,
+                    errorMessage = "Lengkapi URL WebDAV, username, dan App Password di Pengaturan untuk melihat pustaka.",
+                    errorType = LibraryErrorType.MISSING_CREDENTIALS
+                )
+            }
             return
         }
 
         val normalizedRoot = WebDavUrlResolver.normalizeDirectoryUrl(settings.baseUrl)?.toString()
         if (normalizedRoot == null) {
             loadJob?.cancel()
-            _uiState.value = LibraryUiState(
-                breadcrumbs = emptyList(),
-                items = emptyList(),
-                isLoading = false,
-                errorMessage = "URL WebDAV tidak valid. Periksa pengaturan koneksi.",
-                errorType = LibraryErrorType.OTHER
-            )
+            _uiState.update { state ->
+                state.copy(
+                    breadcrumbs = emptyList(),
+                    items = emptyList(),
+                    isLoading = false,
+                    errorMessage = "URL WebDAV tidak valid. Periksa pengaturan koneksi.",
+                    errorType = LibraryErrorType.OTHER
+                )
+            }
             return
         }
 
-        _uiState.value = LibraryUiState(
-            breadcrumbs = listOf(FolderBreadcrumb(name = "Pustaka", url = normalizedRoot)),
-            isLoading = true
-        )
+        _uiState.update { state ->
+            state.copy(
+                breadcrumbs = listOf(FolderBreadcrumb(name = "Pustaka", url = normalizedRoot)),
+                items = emptyList(),
+                isLoading = true,
+                errorMessage = null,
+                errorType = LibraryErrorType.NONE
+            )
+        }
         loadFolder(normalizedRoot)
     }
 
@@ -170,11 +191,12 @@ class LibraryViewModel(
 
     class Factory(
         private val settingsRepository: SettingsRepository,
-        private val webDavClient: WebDavClient
+        private val webDavClient: WebDavClient,
+        private val progressRepository: ProgressRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return LibraryViewModel(settingsRepository, webDavClient) as T
+            return LibraryViewModel(settingsRepository, webDavClient, progressRepository) as T
         }
     }
 }

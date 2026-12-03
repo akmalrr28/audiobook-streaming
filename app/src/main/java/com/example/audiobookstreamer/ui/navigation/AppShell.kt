@@ -77,6 +77,10 @@ fun AppShell(
                         playerViewModel.openBook(book)
                         activeTab = AppTab.PLAYER
                     },
+                    onResumeLastPlayed = { book ->
+                        playerViewModel.resumeBook(book)
+                        activeTab = AppTab.PLAYER
+                    },
                     onNavigateUp = libraryViewModel::navigateUp,
                     onRefresh = libraryViewModel::refresh,
                     onOpenSettings = { activeTab = AppTab.SETTINGS },

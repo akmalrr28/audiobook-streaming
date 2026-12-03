@@ -5,7 +5,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.example.audiobookstreamer.data.db.AppDatabase
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
+import com.example.audiobookstreamer.data.progress.ProgressRepository
 import com.example.audiobookstreamer.data.webdav.WebDavClient
 import com.example.audiobookstreamer.ui.library.LibraryViewModel
 import com.example.audiobookstreamer.ui.navigation.AppShell
@@ -20,12 +22,17 @@ class MainActivity : ComponentActivity() {
         SettingsRepository(applicationContext)
     }
 
+    private val progressRepository by lazy {
+        val db = AppDatabase.getInstance(applicationContext)
+        ProgressRepository(db.bookProgressDao())
+    }
+
     private val webDavClient by lazy {
         WebDavClient()
     }
 
     private val libraryViewModel by viewModels<LibraryViewModel> {
-        LibraryViewModel.Factory(settingsRepository, webDavClient)
+        LibraryViewModel.Factory(settingsRepository, webDavClient, progressRepository)
     }
 
     private val settingsViewModel by viewModels<SettingsViewModel> {
@@ -33,7 +40,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val playerViewModel by viewModels<PlayerViewModel> {
-        PlayerViewModel.Factory(applicationContext, settingsRepository)
+        PlayerViewModel.Factory(applicationContext, settingsRepository, progressRepository)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,5 +55,10 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onStop() {
+        playerViewModel.persistProgressNow()
+        super.onStop()
     }
 }

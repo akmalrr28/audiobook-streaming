@@ -1,5 +1,6 @@
 package com.example.audiobookstreamer.ui.library
 
+import com.example.audiobookstreamer.data.db.BookProgressEntity
 import com.example.audiobookstreamer.data.model.WebDavItem
 
 enum class LibraryErrorType {
@@ -16,11 +17,13 @@ data class FolderBreadcrumb(
 )
 
 /**
- * Immutable UI state for the WebDAV library browser.
+ * Immutable UI state for the WebDAV library browser and saved book progress indicators.
  */
 data class LibraryUiState(
     val breadcrumbs: List<FolderBreadcrumb> = emptyList(),
     val items: List<WebDavItem> = emptyList(),
+    val lastPlayedBook: BookProgressEntity? = null,
+    val progressByBookId: Map<String, BookProgressEntity> = emptyMap(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val errorType: LibraryErrorType = LibraryErrorType.NONE

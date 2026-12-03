@@ -1,0 +1,24 @@
+package com.example.audiobookstreamer.data.db
+
+import androidx.room.Dao
+import androidx.room.Query
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Data access methods for reading and persisting per-book playback progress.
+ */
+@Dao
+interface BookProgressDao {
+    @Upsert
+    suspend fun upsert(progress: BookProgressEntity)
+
+    @Query("SELECT * FROM book_progress WHERE book_id = :bookId LIMIT 1")
+    suspend fun getByBookId(bookId: String): BookProgressEntity?
+
+    @Query("SELECT * FROM book_progress ORDER BY last_played_at DESC LIMIT 1")
+    fun observeLastPlayed(): Flow<BookProgressEntity?>
+
+    @Query("SELECT * FROM book_progress")
+    fun observeAll(): Flow<List<BookProgressEntity>>
+}

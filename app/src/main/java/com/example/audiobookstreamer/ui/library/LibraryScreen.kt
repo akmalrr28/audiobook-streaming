@@ -27,17 +27,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.audiobookstreamer.data.db.BookProgressEntity
 import com.example.audiobookstreamer.data.model.WebDavItem
+import com.example.audiobookstreamer.data.progress.ResumePositionCalculator
 import com.example.audiobookstreamer.ui.common.FileSizeFormatter
+import com.example.audiobookstreamer.ui.common.TimeFormatter
 
 /**
- * WebDAV folder and .m4b audiobook browser screen.
+ * WebDAV folder and .m4b audiobook browser screen with last-played shortcut and progress indicators.
  */
 @Composable
 fun LibraryScreen(
     uiState: LibraryUiState,
     onOpenFolder: (WebDavItem) -> Unit,
     onOpenBook: (WebDavItem) -> Unit,
+    onResumeLastPlayed: (BookProgressEntity) -> Unit,
     onNavigateUp: () -> Unit,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -60,6 +64,17 @@ fun LibraryScreen(
 
         if (uiState.isLoading && uiState.items.isNotEmpty()) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        val lastPlayed = uiState.lastPlayedBook
+        if (lastPlayed != null) {
+            LastPlayedCard(
+                book = lastPlayed,
+                onResume = { onResumeLastPlayed(lastPlayed) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            )
         }
 
         when {
@@ -110,6 +125,7 @@ fun LibraryScreen(
                     ) { item ->
                         WebDavItemRow(
                             item = item,
+                            progress = uiState.progressByBookId[item.url],
                             onClick = {
                                 if (item.isDirectory) {
                                     onOpenFolder(item)
@@ -120,6 +136,72 @@ fun LibraryScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LastPlayedCard(
+    book: BookProgressEntity,
+    onResume: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val fraction = ResumePositionCalculator.computeProgressFraction(book.positionMs, book.durationMs)
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer
+        ),
+        modifier = modifier.clickable(onClick = onResume)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Terakhir diputar",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Text(
+                        text = book.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val timeSummary = if (book.durationMs > 0L) {
+                        "${TimeFormatter.formatMs(book.positionMs)} / ${TimeFormatter.formatMs(book.durationMs)}"
+                    } else {
+                        TimeFormatter.formatMs(book.positionMs)
+                    }
+                    Text(
+                        text = timeSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+                Button(onClick = onResume) {
+                    Text("Lanjutkan")
+                }
+            }
+
+            if (book.durationMs > 0L) {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -169,6 +251,7 @@ private fun LibraryHeaderBar(
 @Composable
 private fun WebDavItemRow(
     item: WebDavItem,
+    progress: BookProgressEntity?,
     onClick: () -> Unit
 ) {
     Card(
@@ -176,51 +259,85 @@ private fun WebDavItemRow(
             .fillMaxWidth()
             .clickable(onClick = onClick)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Surface(
-                color = if (item.isDirectory) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.primaryContainer
-                },
-                shape = MaterialTheme.shapes.small
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = if (item.isDirectory) "FOLDER" else "M4B",
-                    style = MaterialTheme.typography.labelSmall,
+                Surface(
                     color = if (item.isDirectory) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
+                        MaterialTheme.colorScheme.secondaryContainer
                     } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer
+                        MaterialTheme.colorScheme.primaryContainer
                     },
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = item.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val sizeLabel = FileSizeFormatter.format(item.sizeBytes)
-                if (!item.isDirectory && sizeLabel.isNotEmpty()) {
+                    shape = MaterialTheme.shapes.small
+                ) {
                     Text(
-                        text = sizeLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = if (item.isDirectory) "FOLDER" else "M4B",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (item.isDirectory) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        },
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val metaParts = buildList {
+                        val sizeLabel = FileSizeFormatter.format(item.sizeBytes)
+                        if (!item.isDirectory && sizeLabel.isNotEmpty()) {
+                            add(sizeLabel)
+                        }
+                        if (!item.isDirectory && progress != null && progress.positionMs > 0L) {
+                            val posText = TimeFormatter.formatMs(progress.positionMs)
+                            if (progress.durationMs > 0L) {
+                                val pct = (ResumePositionCalculator.computeProgressFraction(
+                                    progress.positionMs,
+                                    progress.durationMs
+                                ) * 100).toInt()
+                                add("Progres $posText ($pct%)")
+                            } else {
+                                add("Progres $posText")
+                            }
+                        }
+                    }
+                    if (metaParts.isNotEmpty()) {
+                        Text(
+                            text = metaParts.joinToString(" • "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (!item.isDirectory && progress != null && progress.positionMs > 0L && progress.durationMs > 0L) {
+                LinearProgressIndicator(
+                    progress = {
+                        ResumePositionCalculator.computeProgressFraction(
+                            progress.positionMs,
+                            progress.durationMs
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }

@@ -1,0 +1,45 @@
+package com.example.audiobookstreamer.data.progress
+
+import com.example.audiobookstreamer.data.db.BookProgressDao
+import com.example.audiobookstreamer.data.db.BookProgressEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+/**
+ * Repository wrapping [BookProgressDao] for reading and persisting per-book playback state.
+ */
+class ProgressRepository(
+    private val dao: BookProgressDao,
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
+) {
+    fun observeLastPlayed(): Flow<BookProgressEntity?> = dao.observeLastPlayed()
+
+    fun observeAllByBookId(): Flow<Map<String, BookProgressEntity>> =
+        dao.observeAll().map { entries -> entries.associateBy { it.bookId } }
+
+    suspend fun getProgress(bookId: String): BookProgressEntity? = dao.getByBookId(bookId)
+
+    suspend fun saveProgress(
+        bookId: String,
+        title: String,
+        relativePath: String,
+        positionMs: Long,
+        durationMs: Long,
+        playbackSpeed: Float = 1.0f
+    ) {
+        if (bookId.isBlank()) return
+        val clampedPosition = positionMs.coerceAtLeast(0L)
+        val clampedDuration = durationMs.coerceAtLeast(0L)
+        dao.upsert(
+            BookProgressEntity(
+                bookId = bookId,
+                title = title,
+                relativePath = relativePath,
+                positionMs = clampedPosition,
+                durationMs = clampedDuration,
+                lastPlayedAt = clockMs(),
+                playbackSpeed = playbackSpeed
+            )
+        )
+    }
+}
