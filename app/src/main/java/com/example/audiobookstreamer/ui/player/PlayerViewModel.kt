@@ -78,6 +78,14 @@ class PlayerViewModel(
         playerController.seekTo(positionMs)
     }
 
+    fun previousChapter() {
+        playerController.previousChapter()
+    }
+
+    fun nextChapter() {
+        playerController.nextChapter()
+    }
+
     override fun onCleared() {
         playerController.release()
         super.onCleared()

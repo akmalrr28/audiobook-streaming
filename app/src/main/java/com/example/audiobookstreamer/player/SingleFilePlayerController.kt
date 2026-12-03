@@ -10,6 +10,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.audiobookstreamer.data.model.WebDavSettings
+import com.example.audiobookstreamer.data.webdav.ChapterClient
+import com.example.audiobookstreamer.data.webdav.ChapterFetchResult
 import com.example.audiobookstreamer.data.webdav.WebDavUrlResolver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,12 +25,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl
 
 /**
- * Controls ExoPlayer lifecycle for Phase 1 single-file WebDAV streaming.
+ * Controls ExoPlayer lifecycle and optional chapter sidecar loading for WebDAV streaming.
  */
 class SingleFilePlayerController(
-    context: Context
+    context: Context,
+    private val chapterClient: ChapterClient = ChapterClient()
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -38,6 +42,7 @@ class SingleFilePlayerController(
 
     private var player: ExoPlayer? = null
     private var positionTickerJob: Job? = null
+    private var chapterFetchJob: Job? = null
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -99,7 +104,8 @@ class SingleFilePlayerController(
         val displayTitle = resolvedUrl.pathSegments.lastOrNull { it.isNotEmpty() } ?: filePath
         _uiState.value = PlayerUiState(
             status = PlaybackStatus.LOADING,
-            activeBookTitle = displayTitle
+            activeBookTitle = displayTitle,
+            chapterLoadState = ChapterLoadState.LOADING
         )
 
         val newPlayer = StreamingPlayerFactory.create(
@@ -116,6 +122,8 @@ class SingleFilePlayerController(
         newPlayer.setMediaItem(MediaItem.fromUri(resolvedUrl.toString()))
         newPlayer.prepare()
         newPlayer.playWhenReady = true
+
+        loadSidecarChapters(settings, resolvedUrl)
     }
 
     fun togglePlayPause() {
@@ -139,16 +147,79 @@ class SingleFilePlayerController(
             positionMs.coerceAtLeast(0L)
         }
         currentPlayer.seekTo(clamped)
-        _uiState.update { it.copy(currentPositionMs = clamped) }
+        _uiState.update { state ->
+            state.copy(
+                currentPositionMs = clamped,
+                activeChapterIndex = ChapterNavigator.findActiveChapterIndex(state.chapters, clamped)
+            )
+        }
+    }
+
+    fun previousChapter() {
+        val state = _uiState.value
+        val targetMs = ChapterNavigator.previousChapterStartMs(state.chapters, state.currentPositionMs) ?: return
+        seekTo(targetMs)
+    }
+
+    fun nextChapter() {
+        val state = _uiState.value
+        val targetMs = ChapterNavigator.nextChapterStartMs(state.chapters, state.currentPositionMs) ?: return
+        seekTo(targetMs)
     }
 
     fun release() {
+        chapterFetchJob?.cancel()
         stopPositionTicker()
         releasePlayerInstance()
         scope.cancel()
     }
 
+    private fun loadSidecarChapters(settings: WebDavSettings, bookUrl: HttpUrl) {
+        chapterFetchJob?.cancel()
+        chapterFetchJob = scope.launch {
+            when (val result = chapterClient.fetchChapters(settings, bookUrl)) {
+                is ChapterFetchResult.Loaded -> {
+                    val bookChapters = result.bookChapters
+                    _uiState.update { state ->
+                        val resolvedTitle = bookChapters.title.ifBlank { state.activeBookTitle }
+                        val resolvedDuration = if (state.durationMs > 0L) {
+                            state.durationMs
+                        } else {
+                            bookChapters.durationMs
+                        }
+                        state.copy(
+                            activeBookTitle = resolvedTitle,
+                            durationMs = resolvedDuration,
+                            chapterLoadState = if (bookChapters.chapters.isEmpty()) {
+                                ChapterLoadState.UNAVAILABLE
+                            } else {
+                                ChapterLoadState.LOADED
+                            },
+                            chapters = bookChapters.chapters,
+                            activeChapterIndex = ChapterNavigator.findActiveChapterIndex(
+                                bookChapters.chapters,
+                                state.currentPositionMs
+                            )
+                        )
+                    }
+                }
+                ChapterFetchResult.NotFound,
+                ChapterFetchResult.Unavailable -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            chapterLoadState = ChapterLoadState.UNAVAILABLE,
+                            chapters = emptyList(),
+                            activeChapterIndex = null
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     private fun releasePlayerInstance() {
+        chapterFetchJob?.cancel()
+        chapterFetchJob = null
         stopPositionTicker()
         player?.let { existing ->
             existing.removeListener(playerListener)
@@ -181,11 +252,13 @@ class SingleFilePlayerController(
         val position = currentPlayer.currentPosition.coerceAtLeast(0L)
 
         _uiState.update { state ->
+            val resolvedDuration = if (duration > 0L) duration else state.durationMs
             state.copy(
                 status = statusOverride ?: state.status,
                 isPlaying = currentPlayer.isPlaying,
                 currentPositionMs = position,
-                durationMs = duration,
+                durationMs = resolvedDuration,
+                activeChapterIndex = ChapterNavigator.findActiveChapterIndex(state.chapters, position),
                 errorMessage = if (clearError) null else state.errorMessage
             )
         }

@@ -91,6 +91,8 @@ fun AppShell(
                     onStartStreaming = playerViewModel::startStreaming,
                     onTogglePlayPause = playerViewModel::togglePlayPause,
                     onSeekTo = playerViewModel::seekTo,
+                    onPreviousChapter = playerViewModel::previousChapter,
+                    onNextChapter = playerViewModel::nextChapter,
                     onOpenSettings = { activeTab = AppTab.SETTINGS },
                     modifier = Modifier.weight(1f)
                 )

@@ -28,13 +28,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.audiobookstreamer.player.ChapterLoadState
 import com.example.audiobookstreamer.player.PlaybackStatus
 import com.example.audiobookstreamer.player.PlayerUiState
 import com.example.audiobookstreamer.ui.common.TimeFormatter
 
 /**
  * Single-file WebDAV streaming screen with manual .m4b path input,
- * play/pause control, seek bar, and current time / duration display.
+ * play/pause control, seek bar, current time / duration display, and optional chapters.
  */
 @Composable
 fun PlayerScreen(
@@ -45,11 +46,14 @@ fun PlayerScreen(
     onStartStreaming: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
+    onPreviousChapter: () -> Unit,
+    onNextChapter: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
+    var showChapterSheet by remember { mutableStateOf(false) }
 
     val durationMs = playerState.durationMs
     val currentMs = if (isScrubbing && durationMs > 0L) {
@@ -130,6 +134,35 @@ fun PlayerScreen(
                     overflow = TextOverflow.Ellipsis
                 )
 
+                val activeChapter = playerState.activeChapter
+                when {
+                    activeChapter != null -> {
+                        val idx = (playerState.activeChapterIndex ?: 0) + 1
+                        Text(
+                            text = "Bab $idx/${playerState.chapters.size}: ${activeChapter.title}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    playerState.chapterLoadState == ChapterLoadState.LOADING -> {
+                        Text(
+                            text = "Memuat daftar chapter...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    playerState.chapterLoadState == ChapterLoadState.UNAVAILABLE &&
+                        playerState.activeBookTitle.isNotBlank() -> {
+                        Text(
+                            text = "Tanpa daftar chapter (.chapters.json tidak tersedia)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
                 Text(
                     text = formatStatusLine(playerState),
                     style = MaterialTheme.typography.bodySmall,
@@ -197,8 +230,49 @@ fun PlayerScreen(
                         }
                     )
                 }
+
+                if (playerState.chapters.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onPreviousChapter,
+                            enabled = playerState.hasPreviousChapter,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Bab Sebelumnya", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = onNextChapter,
+                            enabled = playerState.hasNextChapter,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Bab Berikutnya", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { showChapterSheet = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Daftar Chapter (${playerState.chapters.size})")
+                    }
+                }
             }
         }
+    }
+
+    if (showChapterSheet && playerState.chapters.isNotEmpty()) {
+        ChapterSheet(
+            chapters = playerState.chapters,
+            activeChapterIndex = playerState.activeChapterIndex,
+            onSelectChapter = { chapter ->
+                onSeekTo(chapter.startMs)
+                showChapterSheet = false
+            },
+            onDismiss = { showChapterSheet = false }
+        )
     }
 }
 
