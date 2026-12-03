@@ -334,7 +334,7 @@ class PlaybackSessionManager(
         persistProgressNow(positionOverrideMs = clamped)
     }
 
-    fun clearCacheSafely() {
+    fun stopPlaybackSafely() {
         persistProgressNow()
         reconnectJob?.cancel()
         reconnectJob = null
@@ -353,9 +353,13 @@ class PlaybackSessionManager(
         sidecarLoaded = false
         embeddedChapters = emptyList()
         transferTracker.reset()
-        mediaCacheManager.clearAllCache()
         stateStore.set(PlayerUiState())
         sessionPlayer.refreshChapterControls()
+    }
+
+    fun clearCacheSafely() {
+        stopPlaybackSafely()
+        mediaCacheManager.clearAllCache()
     }
 
     fun persistProgressNow(positionOverrideMs: Long? = null) {

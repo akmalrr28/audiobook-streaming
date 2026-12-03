@@ -81,6 +81,10 @@ class AudiobookPlaybackService : MediaSessionService() {
                     manager.clearCacheSafely()
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
+                PlaybackCommands.ACTION_STOP_PLAYBACK -> {
+                    manager.stopPlaybackSafely()
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
                 else -> super.onCustomCommand(session, controller, customCommand, args)
             }
         }

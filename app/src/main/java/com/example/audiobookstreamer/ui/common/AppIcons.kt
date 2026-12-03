@@ -267,6 +267,15 @@ object AppIcons {
         }
     }
 
+    val CollapseDown: ImageVector by lazy {
+        icon("CollapseDown") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(7.41f, 8.59f); lineTo(12f, 13.17f); lineTo(16.59f, 8.59f)
+                lineTo(18f, 10f); lineTo(12f, 16f); lineTo(6f, 10f); close()
+            }
+        }
+    }
+
     private inline fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector {
         return ImageVector.Builder(
             name = name,

@@ -202,6 +202,18 @@ class PlayerViewModel(
         }
     }
 
+    fun stopPlayback() {
+        lastLoadRequest = null
+        val controller = mediaController
+        if (controller != null && controller.isConnected) {
+            controller.sendCustomCommand(PlaybackCommands.COMMAND_STOP_PLAYBACK, Bundle.EMPTY)
+        } else {
+            withController { connected ->
+                connected.sendCustomCommand(PlaybackCommands.COMMAND_STOP_PLAYBACK, Bundle.EMPTY)
+            }
+        }
+    }
+
     suspend fun clearPlaybackCache() {
         val controller = mediaController
         if (controller != null && controller.isConnected) {
