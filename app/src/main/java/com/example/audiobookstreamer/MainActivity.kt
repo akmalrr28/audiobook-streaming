@@ -1,14 +1,15 @@
 package com.example.audiobookstreamer
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import com.example.audiobookstreamer.data.db.AppDatabase
-import com.example.audiobookstreamer.data.preferences.SettingsRepository
-import com.example.audiobookstreamer.data.progress.ProgressRepository
-import com.example.audiobookstreamer.data.webdav.WebDavClient
+import androidx.core.content.ContextCompat
 import com.example.audiobookstreamer.ui.library.LibraryViewModel
 import com.example.audiobookstreamer.ui.navigation.AppShell
 import com.example.audiobookstreamer.ui.player.PlayerViewModel
@@ -18,34 +19,40 @@ import com.example.audiobookstreamer.ui.theme.AudiobookStreamerTheme
 /** Single-activity entry point for the Audiobook Streamer app. */
 class MainActivity : ComponentActivity() {
 
-    private val settingsRepository by lazy {
-        SettingsRepository(applicationContext)
-    }
-
-    private val progressRepository by lazy {
-        val db = AppDatabase.getInstance(applicationContext)
-        ProgressRepository(db.bookProgressDao())
-    }
-
-    private val webDavClient by lazy {
-        WebDavClient()
+    private val app by lazy {
+        application as AudiobookApplication
     }
 
     private val libraryViewModel by viewModels<LibraryViewModel> {
-        LibraryViewModel.Factory(settingsRepository, webDavClient, progressRepository)
+        LibraryViewModel.Factory(
+            app.settingsRepository,
+            app.webDavClient,
+            app.progressRepository
+        )
     }
 
     private val settingsViewModel by viewModels<SettingsViewModel> {
-        SettingsViewModel.Factory(settingsRepository)
+        SettingsViewModel.Factory(app.settingsRepository)
     }
 
     private val playerViewModel by viewModels<PlayerViewModel> {
-        PlayerViewModel.Factory(applicationContext, settingsRepository, progressRepository)
+        PlayerViewModel.Factory(
+            applicationContext,
+            app.settingsRepository,
+            app.playbackStateStore
+        )
+    }
+
+    private val requestNotificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // Playback works even if notification permission is denied; system simply hides notifications on Android 13+.
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        requestNotificationPermissionIfNeeded()
         setContent {
             AudiobookStreamerTheme {
                 AppShell(
@@ -60,5 +67,17 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         playerViewModel.persistProgressNow()
         super.onStop()
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
     }
 }

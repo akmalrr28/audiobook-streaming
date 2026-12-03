@@ -1,16 +1,26 @@
 package com.example.audiobookstreamer.ui.player
 
+import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import com.example.audiobookstreamer.data.db.BookProgressEntity
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
-import com.example.audiobookstreamer.data.progress.ProgressRepository
+import com.example.audiobookstreamer.player.AudiobookPlaybackService
+import com.example.audiobookstreamer.player.PlaybackCommands
+import com.example.audiobookstreamer.player.PlaybackSpeedConfig
+import com.example.audiobookstreamer.player.PlaybackStateStore
 import com.example.audiobookstreamer.player.PlayerUiState
-import com.example.audiobookstreamer.player.SingleFilePlayerController
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,17 +30,19 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
- * Coordinates audiobook streaming playback, manual file path input, and saved progress.
+ * Connects the Compose player UI to [AudiobookPlaybackService] via Media3 [MediaController].
  */
 class PlayerViewModel(
     context: Context,
     private val settingsRepository: SettingsRepository,
-    private val progressRepository: ProgressRepository
+    playbackStateStore: PlaybackStateStore
 ) : ViewModel() {
 
-    private val playerController = SingleFilePlayerController(context, progressRepository)
+    private val appContext = context.applicationContext
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
 
-    val playerState: StateFlow<PlayerUiState> = playerController.uiState
+    val playerState: StateFlow<PlayerUiState> = playbackStateStore.uiState
 
     val settingsState: StateFlow<WebDavSettings> = settingsRepository.settingsFlow.stateIn(
         scope = viewModelScope,
@@ -42,6 +54,7 @@ class PlayerViewModel(
     val filePathInput: StateFlow<String> = _filePathInput.asStateFlow()
 
     init {
+        connectToService()
         viewModelScope.launch {
             val saved = settingsRepository.settingsFlow.first()
             if (_filePathInput.value.isEmpty() && saved.lastFilePath.isNotEmpty()) {
@@ -56,10 +69,15 @@ class PlayerViewModel(
 
     fun startStreaming() {
         val path = _filePathInput.value.trim()
+        if (path.isEmpty()) return
         viewModelScope.launch {
             settingsRepository.saveLastFilePath(path)
-            val latestSettings = settingsRepository.settingsFlow.first()
-            playerController.loadAndPlay(latestSettings, path)
+        }
+        withController { controller ->
+            controller.sendCustomCommand(
+                PlaybackCommands.COMMAND_LOAD_BOOK,
+                PlaybackCommands.buildLoadBookArgs(filePath = path)
+            )
         }
     }
 
@@ -68,12 +86,15 @@ class PlayerViewModel(
         _filePathInput.value = displayPath
         viewModelScope.launch {
             settingsRepository.saveLastFilePath(displayPath)
-            val latestSettings = settingsRepository.settingsFlow.first()
-            playerController.loadAndPlay(
-                settings = latestSettings,
-                filePath = item.url,
-                displayNameOverride = item.name,
-                relativePathOverride = displayPath
+        }
+        withController { controller ->
+            controller.sendCustomCommand(
+                PlaybackCommands.COMMAND_LOAD_BOOK,
+                PlaybackCommands.buildLoadBookArgs(
+                    filePath = item.url,
+                    displayName = item.name,
+                    relativePath = displayPath
+                )
             )
         }
     }
@@ -83,56 +104,129 @@ class PlayerViewModel(
         _filePathInput.value = displayPath
         viewModelScope.launch {
             settingsRepository.saveLastFilePath(displayPath)
-            val latestSettings = settingsRepository.settingsFlow.first()
-            playerController.loadAndPlay(
-                settings = latestSettings,
-                filePath = book.bookId,
-                displayNameOverride = book.title,
-                relativePathOverride = displayPath
+        }
+        withController { controller ->
+            controller.sendCustomCommand(
+                PlaybackCommands.COMMAND_LOAD_BOOK,
+                PlaybackCommands.buildLoadBookArgs(
+                    filePath = book.bookId,
+                    displayName = book.title,
+                    relativePath = displayPath
+                )
             )
         }
     }
 
     fun togglePlayPause() {
-        playerController.togglePlayPause()
+        withController { controller ->
+            if (controller.playbackState == Player.STATE_ENDED) {
+                controller.seekTo(0L)
+                controller.playWhenReady = true
+            } else if (controller.isPlaying) {
+                controller.pause()
+            } else {
+                controller.play()
+            }
+        }
     }
 
     fun seekTo(positionMs: Long) {
-        playerController.seekTo(positionMs)
+        withController { controller ->
+            val duration = controller.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+            val clamped = if (duration != null) {
+                positionMs.coerceIn(0L, duration)
+            } else {
+                positionMs.coerceAtLeast(0L)
+            }
+            controller.seekTo(clamped)
+        }
     }
 
     fun previousChapter() {
-        playerController.previousChapter()
+        withController { controller ->
+            controller.sendCustomCommand(PlaybackCommands.COMMAND_PREVIOUS_CHAPTER, Bundle.EMPTY)
+        }
     }
 
     fun nextChapter() {
-        playerController.nextChapter()
+        withController { controller ->
+            controller.sendCustomCommand(PlaybackCommands.COMMAND_NEXT_CHAPTER, Bundle.EMPTY)
+        }
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        playerController.setPlaybackSpeed(speed)
+        val normalized = PlaybackSpeedConfig.clampAndSnap(speed)
+        withController { controller ->
+            controller.setPlaybackSpeed(normalized)
+        }
     }
 
     fun persistProgressNow() {
-        playerController.persistProgressNow()
+        val controller = mediaController ?: return
+        if (controller.isConnected) {
+            controller.sendCustomCommand(PlaybackCommands.COMMAND_PERSIST_PROGRESS, Bundle.EMPTY)
+        }
+    }
+
+    private fun connectToService(onConnected: ((MediaController) -> Unit)? = null) {
+        val existing = mediaController
+        if (existing != null && existing.isConnected) {
+            onConnected?.invoke(existing)
+            return
+        }
+
+        val currentFuture = controllerFuture
+        if (currentFuture != null && !currentFuture.isCancelled) {
+            if (onConnected != null) {
+                currentFuture.addListener({
+                    runCatching { currentFuture.get() }.getOrNull()?.let { controller ->
+                        mediaController = controller
+                        onConnected(controller)
+                    }
+                }, ContextCompat.getMainExecutor(appContext))
+            }
+            return
+        }
+
+        val sessionToken = SessionToken(
+            appContext,
+            ComponentName(appContext, AudiobookPlaybackService::class.java)
+        )
+        val future = MediaController.Builder(appContext, sessionToken).buildAsync()
+        controllerFuture = future
+        future.addListener({
+            val controller = runCatching { future.get() }.getOrNull()
+            if (controller != null) {
+                mediaController = controller
+                onConnected?.invoke(controller)
+            } else {
+                controllerFuture = null
+            }
+        }, ContextCompat.getMainExecutor(appContext))
+    }
+
+    private fun withController(action: (MediaController) -> Unit) {
+        connectToService(onConnected = action)
     }
 
     override fun onCleared() {
-        playerController.release()
+        mediaController = null
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
         super.onCleared()
     }
 
     class Factory(
         private val context: Context,
         private val settingsRepository: SettingsRepository,
-        private val progressRepository: ProgressRepository
+        private val playbackStateStore: PlaybackStateStore
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return PlayerViewModel(
                 context.applicationContext,
                 settingsRepository,
-                progressRepository
+                playbackStateStore
             ) as T
         }
     }

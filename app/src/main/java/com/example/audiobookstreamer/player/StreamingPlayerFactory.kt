@@ -9,42 +9,29 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.example.audiobookstreamer.data.model.WebDavSettings
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 /**
- * Builds ExoPlayer instances backed by OkHttpDataSource with Basic authentication.
+ * Builds ExoPlayer instances backed by OkHttpDataSource with Basic authentication,
+ * network wake lock, audio focus handling, and headphone-unplug protection.
  */
 object StreamingPlayerFactory {
 
     @OptIn(UnstableApi::class)
     fun create(
         context: Context,
-        settings: WebDavSettings,
+        settingsProvider: () -> WebDavSettings,
         onRangeDiagnostics: (RangeDiagnostics) -> Unit
     ): ExoPlayer {
-        val allowedHost = settings.baseUrl.trim().toHttpUrlOrNull()?.host.orEmpty()
-
-        val okHttpClientBuilder = OkHttpClient.Builder()
+        val okHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
+            .addInterceptor(BasicAuthInterceptor(settingsProvider))
+            .addNetworkInterceptor(RangeTrackingInterceptor(onDiagnosticsUpdated = onRangeDiagnostics))
+            .build()
 
-        if (allowedHost.isNotEmpty() && settings.username.isNotBlank()) {
-            okHttpClientBuilder.addInterceptor(
-                BasicAuthInterceptor(
-                    allowedHost = allowedHost,
-                    username = settings.username,
-                    password = settings.password
-                )
-            )
-        }
-
-        okHttpClientBuilder.addNetworkInterceptor(
-            RangeTrackingInterceptor(onDiagnosticsUpdated = onRangeDiagnostics)
-        )
-
-        val dataSourceFactory = OkHttpDataSource.Factory(okHttpClientBuilder.build())
+        val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
         val mediaSourceFactory = DefaultMediaSourceFactory(context)
             .setDataSourceFactory(dataSourceFactory)
 
@@ -57,6 +44,7 @@ object StreamingPlayerFactory {
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
     }
 }

@@ -1,0 +1,56 @@
+package com.example.audiobookstreamer
+
+import android.app.Application
+import com.example.audiobookstreamer.data.db.AppDatabase
+import com.example.audiobookstreamer.data.model.WebDavSettings
+import com.example.audiobookstreamer.data.preferences.SettingsRepository
+import com.example.audiobookstreamer.data.progress.ProgressRepository
+import com.example.audiobookstreamer.data.webdav.ChapterClient
+import com.example.audiobookstreamer.data.webdav.WebDavClient
+import com.example.audiobookstreamer.player.PlaybackStateStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+/**
+ * Application-scoped dependency container shared across Activity and [AudiobookPlaybackService].
+ */
+class AudiobookApplication : Application() {
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    val settingsRepository by lazy {
+        SettingsRepository(applicationContext)
+    }
+
+    val progressRepository by lazy {
+        val db = AppDatabase.getInstance(applicationContext)
+        ProgressRepository(db.bookProgressDao())
+    }
+
+    val webDavClient by lazy {
+        WebDavClient()
+    }
+
+    val chapterClient by lazy {
+        ChapterClient()
+    }
+
+    val playbackStateStore by lazy {
+        PlaybackStateStore()
+    }
+
+    @Volatile
+    var latestSettings: WebDavSettings = WebDavSettings()
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        appScope.launch {
+            settingsRepository.settingsFlow.collect { settings ->
+                latestSettings = settings
+            }
+        }
+    }
+}
