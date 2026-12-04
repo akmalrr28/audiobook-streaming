@@ -16,10 +16,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.example.audiobookstreamer.data.model.BookChapter
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
+import com.example.audiobookstreamer.data.progress.ChapterCacheRepository
 import com.example.audiobookstreamer.data.progress.ProgressRepository
 import com.example.audiobookstreamer.data.progress.ResumePositionCalculator
-import com.example.audiobookstreamer.data.webdav.ChapterClient
-import com.example.audiobookstreamer.data.webdav.ChapterFetchResult
 import com.example.audiobookstreamer.data.webdav.WebDavUrlResolver
 import com.example.audiobookstreamer.ui.common.BookTitleFormatter
 import kotlinx.coroutines.CoroutineScope
@@ -32,12 +31,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
- * Owns the long-lived ExoPlayer inside [AudiobookPlaybackService], coordinates sidecar chapters,
- * bounded disk caching, network auto-recovery, and Room progress persistence.
+ * Owns the long-lived ExoPlayer inside [AudiobookPlaybackService], coordinates embedded .m4b
+ * chapters persisted in Room, bounded disk caching, network auto-recovery, and progress saving.
  */
 @OptIn(UnstableApi::class)
 class PlaybackSessionManager(
@@ -45,7 +43,7 @@ class PlaybackSessionManager(
     private val settingsRepository: SettingsRepository,
     private val settingsProvider: () -> WebDavSettings,
     private val progressRepository: ProgressRepository,
-    private val chapterClient: ChapterClient,
+    private val chapterCacheRepository: ChapterCacheRepository,
     private val mediaCacheManager: MediaCacheManager,
     private val stateStore: PlaybackStateStore
 ) {
@@ -54,7 +52,6 @@ class PlaybackSessionManager(
 
     private var positionTickerJob: Job? = null
     private var autoSaveJob: Job? = null
-    private var chapterFetchJob: Job? = null
     private var loadJob: Job? = null
     private var reconnectJob: Job? = null
 
@@ -65,8 +62,7 @@ class PlaybackSessionManager(
     private var lastNotifiedChapterIndex: Int? = null
     private var lastKnownPositionMs: Long = 0L
     private var serviceReconnectAttempt: Int = 0
-    private var sidecarLoaded: Boolean = false
-    private var embeddedChapters: List<com.example.audiobookstreamer.data.model.BookChapter> = emptyList()
+    private var persistedChaptersSignature: List<BookChapter> = emptyList()
 
     private val transferTracker = NetworkTransferTracker { stats ->
         stateStore.update { it.copy(transferStats = stats) }
@@ -173,10 +169,16 @@ class PlaybackSessionManager(
                 ?: stateStore.current.durationMs
             val extracted = EmbeddedChapterExtractor.extractFromTracks(tracks, durationMs)
             if (extracted.isNotEmpty()) {
-                embeddedChapters = extracted
-                if (!sidecarLoaded) {
-                    applyChapters(extracted)
+                applyChapters(extracted)
+                val bookId = activeBookId
+                if (bookId != null && extracted != persistedChaptersSignature) {
+                    persistedChaptersSignature = extracted
+                    scope.launch(NonCancellable) {
+                        chapterCacheRepository.saveChapters(bookId, extracted)
+                    }
                 }
+            } else if (tracks.groups.isNotEmpty() && stateStore.current.chapters.isEmpty()) {
+                applyChapters(emptyList())
             }
         }
 
@@ -238,7 +240,6 @@ class PlaybackSessionManager(
             }
 
             persistProgressNow()
-            chapterFetchJob?.cancel()
             stopPositionTicker()
             stopAutoSaveTicker()
             exoPlayer.stop()
@@ -261,11 +262,13 @@ class PlaybackSessionManager(
             lastNotifiedChapterIndex = null
             lastKnownPositionMs = 0L
             serviceReconnectAttempt = 0
-            sidecarLoaded = false
-            embeddedChapters = emptyList()
+            persistedChaptersSignature = emptyList()
             transferTracker.reset()
 
             val savedProgress = progressRepository.getProgress(bookId)
+            val cachedChapters = chapterCacheRepository.getChapters(bookId)
+            persistedChaptersSignature = cachedChapters
+
             val resumeMs = ResumePositionCalculator.computeResumePositionMs(
                 savedPositionMs = savedProgress?.positionMs ?: 0L,
                 durationMs = savedProgress?.durationMs?.takeIf { it > 0L }
@@ -276,6 +279,12 @@ class PlaybackSessionManager(
             )
             val resolvedTitle = savedProgress?.title?.takeIf { it.isNotBlank() } ?: displayTitle
             activePlaybackSpeed = restoredSpeed
+            val initialChapterIdx = if (cachedChapters.isNotEmpty()) {
+                ChapterNavigator.findActiveChapterIndex(cachedChapters, resumeMs)
+            } else {
+                null
+            }
+            lastNotifiedChapterIndex = initialChapterIdx
 
             stateStore.set(
                 PlayerUiState(
@@ -284,7 +293,13 @@ class PlaybackSessionManager(
                     playbackSpeed = restoredSpeed,
                     currentPositionMs = resumeMs,
                     durationMs = savedProgress?.durationMs?.coerceAtLeast(0L) ?: 0L,
-                    chapterLoadState = ChapterLoadState.LOADING
+                    chapterLoadState = if (cachedChapters.isNotEmpty()) {
+                        ChapterLoadState.LOADED
+                    } else {
+                        ChapterLoadState.LOADING
+                    },
+                    chapters = cachedChapters,
+                    activeChapterIndex = initialChapterIdx
                 )
             )
 
@@ -293,7 +308,7 @@ class PlaybackSessionManager(
                 .setUri(bookId)
                 .setMediaMetadata(
                     MediaMetadata.Builder()
-                        .setTitle(resolvedTitle)
+                        .setTitle(BookTitleFormatter.format(resolvedTitle))
                         .setArtist("Audiobook")
                         .build()
                 )
@@ -304,8 +319,6 @@ class PlaybackSessionManager(
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
             sessionPlayer.refreshChapterControls()
-
-            loadSidecarChapters(settings, resolvedUrl)
         }
     }
 
@@ -339,7 +352,6 @@ class PlaybackSessionManager(
         reconnectJob?.cancel()
         reconnectJob = null
         loadJob?.cancel()
-        chapterFetchJob?.cancel()
         stopPositionTicker()
         stopAutoSaveTicker()
         exoPlayer.stop()
@@ -350,8 +362,7 @@ class PlaybackSessionManager(
         lastNotifiedChapterIndex = null
         lastKnownPositionMs = 0L
         serviceReconnectAttempt = 0
-        sidecarLoaded = false
-        embeddedChapters = emptyList()
+        persistedChaptersSignature = emptyList()
         transferTracker.reset()
         stateStore.set(PlayerUiState())
         sessionPlayer.refreshChapterControls()
@@ -389,7 +400,6 @@ class PlaybackSessionManager(
         persistProgressNow()
         reconnectJob?.cancel()
         loadJob?.cancel()
-        chapterFetchJob?.cancel()
         stopPositionTicker()
         stopAutoSaveTicker()
         exoPlayer.removeListener(playerListener)
@@ -462,48 +472,8 @@ class PlaybackSessionManager(
         }
     }
 
-    private fun loadSidecarChapters(settings: WebDavSettings, bookUrl: HttpUrl) {
-        chapterFetchJob?.cancel()
-        chapterFetchJob = scope.launch {
-            when (val result = chapterClient.fetchChapters(settings, bookUrl)) {
-                is ChapterFetchResult.Loaded -> {
-                    val bookChapters = result.bookChapters
-                    if (bookChapters.chapters.isNotEmpty()) {
-                        sidecarLoaded = true
-                        applyChapters(
-                            chapters = bookChapters.chapters,
-                            titleOverride = bookChapters.title,
-                            durationOverrideMs = bookChapters.durationMs
-                        )
-                    } else {
-                        sidecarLoaded = false
-                        applyChapters(
-                            chapters = embeddedChapters,
-                            titleOverride = bookChapters.title,
-                            durationOverrideMs = bookChapters.durationMs
-                        )
-                    }
-                }
-                ChapterFetchResult.NotFound,
-                ChapterFetchResult.Unavailable -> {
-                    applyChapters(embeddedChapters)
-                }
-            }
-        }
-    }
-
-    private fun applyChapters(
-        chapters: List<BookChapter>,
-        titleOverride: String = "",
-        durationOverrideMs: Long = 0L
-    ) {
+    private fun applyChapters(chapters: List<BookChapter>) {
         stateStore.update { state ->
-            val resolvedTitle = titleOverride.ifBlank { state.activeBookTitle }
-            val resolvedDuration = if (state.durationMs > 0L) {
-                state.durationMs
-            } else {
-                durationOverrideMs.coerceAtLeast(0L)
-            }
             val activeIdx = if (chapters.isEmpty()) {
                 null
             } else {
@@ -511,8 +481,6 @@ class PlaybackSessionManager(
             }
             lastNotifiedChapterIndex = activeIdx
             state.copy(
-                activeBookTitle = resolvedTitle,
-                durationMs = resolvedDuration,
                 chapterLoadState = if (chapters.isEmpty()) {
                     ChapterLoadState.UNAVAILABLE
                 } else {

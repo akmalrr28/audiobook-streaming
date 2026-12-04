@@ -18,6 +18,8 @@ object CacheConfig {
     const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2_000
     const val TARGET_BUFFER_BYTES = 8 * 1024 * 1024 // 8 MB RAM cap for low-RAM devices
     const val BACK_BUFFER_MS = 30_000
+    const val CACHE_FRAGMENT_SIZE_BYTES = 10L * 1024L * 1024L // 10 MB fragments reduce moov-load file rotations
+    const val CACHE_SINK_BUFFER_BYTES = 128 * 1024 // 128 KB write buffer reduces flash syscalls
 
     fun clampCacheMb(sizeMb: Int): Int {
         return sizeMb.coerceIn(MIN_CACHE_MB, MAX_CACHE_MB)

@@ -98,7 +98,7 @@ class AudiobookPlaybackService : MediaSessionService() {
             settingsRepository = app.settingsRepository,
             settingsProvider = { app.latestSettings },
             progressRepository = app.progressRepository,
-            chapterClient = app.chapterClient,
+            chapterCacheRepository = app.chapterCacheRepository,
             mediaCacheManager = app.mediaCacheManager,
             stateStore = app.playbackStateStore
         )

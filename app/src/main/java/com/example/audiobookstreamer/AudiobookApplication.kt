@@ -4,8 +4,8 @@ import android.app.Application
 import com.example.audiobookstreamer.data.db.AppDatabase
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
+import com.example.audiobookstreamer.data.progress.ChapterCacheRepository
 import com.example.audiobookstreamer.data.progress.ProgressRepository
-import com.example.audiobookstreamer.data.webdav.ChapterClient
 import com.example.audiobookstreamer.data.webdav.WebDavClient
 import com.example.audiobookstreamer.player.MediaCacheManager
 import com.example.audiobookstreamer.player.PlaybackStateStore
@@ -26,17 +26,20 @@ class AudiobookApplication : Application() {
         SettingsRepository(applicationContext)
     }
 
+    private val database by lazy {
+        AppDatabase.getInstance(applicationContext)
+    }
+
     val progressRepository by lazy {
-        val db = AppDatabase.getInstance(applicationContext)
-        ProgressRepository(db.bookProgressDao())
+        ProgressRepository(database.bookProgressDao())
+    }
+
+    val chapterCacheRepository by lazy {
+        ChapterCacheRepository(database.bookChapterDao())
     }
 
     val webDavClient by lazy {
         WebDavClient()
-    }
-
-    val chapterClient by lazy {
-        ChapterClient()
     }
 
     val playbackStateStore by lazy {

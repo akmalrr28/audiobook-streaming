@@ -6,6 +6,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -17,9 +18,9 @@ import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.webdav.WebDavNetworkPool
 
 /**
- * Builds ExoPlayer instances backed by [CacheDataSource] (LRU [SimpleCache]) + [OkHttpDataSource]
- * sharing [WebDavNetworkPool] (HTTP/1.1 + persistent connections), long-forward [DefaultLoadControl],
- * exponential-backoff retry policy, wake lock, and audio focus.
+ * Builds ExoPlayer instances backed by [CacheDataSource] (tuned LRU [SimpleCache]) +
+ * single-stream [OkHttpDataSource] sharing [WebDavNetworkPool] (HTTP/1.1 + persistent connections),
+ * long-forward [DefaultLoadControl], exponential-backoff retry policy, wake lock, and audio focus.
  */
 object StreamingPlayerFactory {
 
@@ -46,8 +47,14 @@ object StreamingPlayerFactory {
         mediaCacheManager.getOrCreateCache(maxCacheSizeMb)
         val cacheDataSourceFactory = DataSource.Factory {
             val activeCache = mediaCacheManager.getOrCreateCache(settingsProvider().maxCacheSizeMb)
+            val cacheSinkFactory = CacheDataSink.Factory()
+                .setCache(activeCache)
+                .setFragmentSize(CacheConfig.CACHE_FRAGMENT_SIZE_BYTES)
+                .setBufferSize(CacheConfig.CACHE_SINK_BUFFER_BYTES)
+
             CacheDataSource.Factory()
                 .setCache(activeCache)
+                .setCacheWriteDataSinkFactory(cacheSinkFactory)
                 .setUpstreamDataSourceFactory(httpDataSourceFactory)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 .createDataSource()
