@@ -2,6 +2,7 @@ package com.example.audiobookstreamer
 
 import android.app.Application
 import com.example.audiobookstreamer.data.db.AppDatabase
+import com.example.audiobookstreamer.data.library.LibraryCollectionRepository
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
 import com.example.audiobookstreamer.data.progress.ChapterCacheRepository
@@ -37,6 +38,13 @@ class AudiobookApplication : Application() {
 
     val chapterCacheRepository by lazy {
         ChapterCacheRepository(database.bookChapterDao())
+    }
+
+    val libraryCollectionRepository by lazy {
+        LibraryCollectionRepository(
+            libraryBookDao = database.libraryBookDao(),
+            collectionDao = database.bookCollectionDao()
+        )
     }
 
     val webDavClient by lazy {

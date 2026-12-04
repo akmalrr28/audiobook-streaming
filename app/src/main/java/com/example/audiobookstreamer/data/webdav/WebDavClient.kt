@@ -97,8 +97,79 @@ class WebDavClient(
         }
     }
 
+    /**
+     * Recursively discovers all .m4b audiobooks under [settings.baseUrl] using bounded sequential
+     * PROPFIND (Depth: 1) traversal, returning a flat deduplicated list sorted by title.
+     * Safe for Koofr WebDAV (single-stream HTTP/1.1 connection reuse, no Depth: infinity).
+     */
+    suspend fun listAllAudiobooks(
+        settings: WebDavSettings,
+        maxDepth: Int = DEFAULT_MAX_SCAN_DEPTH,
+        maxDirectories: Int = DEFAULT_MAX_SCAN_DIRECTORIES
+    ): Result<List<WebDavItem>> = withContext(Dispatchers.IO) {
+        if (!settings.hasCredentials) {
+            return@withContext Result.failure(
+                WebDavException.InvalidConfig("Add your WebDAV URL, username, and password in Settings first.")
+            )
+        }
+        val rootUrl = WebDavUrlResolver.normalizeDirectoryUrl(settings.baseUrl)?.toString()
+            ?: return@withContext Result.failure(
+                WebDavException.InvalidConfig("Your WebDAV URL in Settings isn't valid.")
+            )
+
+        val queue = ArrayDeque<Pair<String, Int>>()
+        val visited = HashSet<String>()
+        val discoveredBooks = LinkedHashMap<String, WebDavItem>()
+
+        queue.addLast(rootUrl to 0)
+        visited.add(rootUrl)
+
+        var scannedDirs = 0
+        while (queue.isNotEmpty() && scannedDirs < maxDirectories) {
+            val (dirUrl, depth) = queue.removeFirst()
+            scannedDirs++
+
+            val pageResult = listDirectory(settings = settings, directoryUrl = dirUrl)
+            val entries = pageResult.getOrElse { error ->
+                // Propagate root error directly; skip inaccessible nested subfolders gracefully.
+                if (depth == 0) {
+                    return@withContext Result.failure(error)
+                }
+                Log.w(TAG, "Skipping inaccessible subfolder at depth=$depth: ${error.javaClass.simpleName}")
+                continue
+            }
+
+            for (entry in entries) {
+                if (entry.isDirectory) {
+                    if (depth < maxDepth &&
+                        !shouldSkipDirectoryName(entry.name) &&
+                        visited.add(entry.url)
+                    ) {
+                        queue.addLast(entry.url to (depth + 1))
+                    }
+                } else {
+                    discoveredBooks[entry.url] = entry
+                }
+            }
+        }
+
+        val sorted = discoveredBooks.values.sortedWith(
+            compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+        )
+        Result.success(sorted)
+    }
+
+    private fun shouldSkipDirectoryName(name: String): Boolean {
+        val trimmed = name.trim()
+        return trimmed.startsWith(".") ||
+            trimmed.startsWith("@") ||
+            trimmed.startsWith("#")
+    }
+
     private companion object {
         const val TAG = "WebDavClient"
+        const val DEFAULT_MAX_SCAN_DEPTH = 4
+        const val DEFAULT_MAX_SCAN_DIRECTORIES = 60
         val XML_MEDIA_TYPE = "application/xml; charset=utf-8".toMediaType()
         const val PROPFIND_XML = """<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:">

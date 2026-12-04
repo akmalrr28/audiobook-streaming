@@ -1,7 +1,27 @@
 package com.example.audiobookstreamer.ui.library
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,16 +30,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -27,12 +56,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.data.db.BookProgressEntity
+import com.example.audiobookstreamer.data.library.BookCollection
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.progress.ResumePositionCalculator
 import com.example.audiobookstreamer.ui.common.AppIcons
@@ -41,42 +81,49 @@ import com.example.audiobookstreamer.ui.common.FileSizeFormatter
 import com.example.audiobookstreamer.ui.common.TimeFormatter
 
 /**
- * WebDAV folder and .m4b audiobook browser screen with calm first-run onboarding,
- * continue-listening shortcut, and clean per-book progress indicators.
+ * Distilled flat .m4b audiobook library with local-only custom collections and inline multi-select.
+ * WebDAV folders are scanned transparently in the background and never clutter the UI.
  */
 @Composable
 fun LibraryScreen(
     uiState: LibraryUiState,
-    onOpenFolder: (WebDavItem) -> Unit,
     onOpenBook: (WebDavItem) -> Unit,
     onResumeLastPlayed: (BookProgressEntity) -> Unit,
-    onNavigateUp: () -> Unit,
+    onSelectCollection: (Long?) -> Unit,
+    onStartCreateCollection: () -> Unit,
+    onStartEditCollection: (Long) -> Unit,
+    onLongPressBook: (String) -> Unit,
+    onToggleBookSelection: (String) -> Unit,
+    onExitSelectionMode: () -> Unit,
+    onRenameCollection: (Long, String) -> Unit,
+    onDeleteCollection: (Long) -> Unit,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(enabled = uiState.canNavigateUp) {
-        onNavigateUp()
+    var renamingCollection by remember { mutableStateOf<BookCollection?>(null) }
+    var deletingCollection by remember { mutableStateOf<BookCollection?>(null) }
+
+    BackHandler(enabled = uiState.isSelectionMode) {
+        onExitSelectionMode()
+    }
+    BackHandler(enabled = !uiState.isSelectionMode && uiState.selectedCollectionId != null) {
+        onSelectCollection(null)
     }
 
-    Column(
-        modifier = modifier.fillMaxSize()
-    ) {
-        if (uiState.errorType != LibraryErrorType.MISSING_CREDENTIALS) {
-            LibraryHeaderBar(
-                currentPathLabel = uiState.currentPathLabel,
-                canNavigateUp = uiState.canNavigateUp,
-                isLoading = uiState.isLoading,
-                onNavigateUp = onNavigateUp,
-                onRefresh = onRefresh
+    val lastPlayed = uiState.lastPlayedBook
+    val visibleBooks = uiState.visibleBooks
+    val activeCollection = uiState.activeCollection
+    val haptic = LocalHapticFeedback.current
+
+    Column(modifier = modifier.fillMaxSize()) {
+        if (uiState.isLoading && uiState.allBooks.isNotEmpty()) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
             )
         }
-
-        if (uiState.isLoading && uiState.items.isNotEmpty()) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-
-        val lastPlayed = uiState.lastPlayedBook
 
         when {
             uiState.errorType == LibraryErrorType.MISSING_CREDENTIALS -> {
@@ -86,14 +133,14 @@ fun LibraryScreen(
                 )
             }
 
-            uiState.isLoading && uiState.items.isEmpty() -> {
+            uiState.isLoading && uiState.allBooks.isEmpty() -> {
                 if (lastPlayed != null) {
-                    LastPlayedCard(
+                    ResumeHeroCard(
                         book = lastPlayed,
                         onResume = { onResumeLastPlayed(lastPlayed) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
                     )
                 }
                 Box(
@@ -106,7 +153,7 @@ fun LibraryScreen(
                     ) {
                         CircularProgressIndicator()
                         Text(
-                            text = "Loading folder...",
+                            text = "Scanning your library…",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -114,14 +161,14 @@ fun LibraryScreen(
                 }
             }
 
-            uiState.errorMessage != null -> {
+            uiState.errorMessage != null && uiState.allBooks.isEmpty() -> {
                 if (lastPlayed != null) {
-                    LastPlayedCard(
+                    ResumeHeroCard(
                         book = lastPlayed,
                         onResume = { onResumeLastPlayed(lastPlayed) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
                     )
                 }
                 LibraryErrorState(
@@ -133,18 +180,21 @@ fun LibraryScreen(
                 )
             }
 
-            uiState.items.isEmpty() -> {
+            uiState.allBooks.isEmpty() -> {
                 if (lastPlayed != null) {
-                    LastPlayedCard(
+                    ResumeHeroCard(
                         book = lastPlayed,
                         onResume = { onResumeLastPlayed(lastPlayed) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
                     )
                 }
                 LibraryEmptyState(
-                    onRefresh = onRefresh,
+                    title = "No audiobooks found",
+                    subtitle = "No .m4b files were found in your WebDAV storage.",
+                    actionLabel = "Refresh",
+                    onAction = onRefresh,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -152,37 +202,613 @@ fun LibraryScreen(
             else -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
-                    if (lastPlayed != null) {
-                        item(key = "last_played") {
-                            LastPlayedCard(
-                                book = lastPlayed,
-                                onResume = { onResumeLastPlayed(lastPlayed) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 6.dp)
-                            )
-                        }
-                    }
-                    items(
-                        items = uiState.items,
-                        key = { it.url }
-                    ) { item ->
-                        WebDavItemRow(
-                            item = item,
-                            progress = uiState.progressByBookId[item.url],
-                            onClick = {
-                                if (item.isDirectory) {
-                                    onOpenFolder(item)
-                                } else {
-                                    onOpenBook(item)
+                    // Smoothly collapse/expand non-selection header chrome so book rows glide
+                    // into place instead of snapping upward under the user's finger on long-press.
+                    item(key = "library_top_chrome") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            AnimatedVisibility(
+                                visible = !uiState.isSelectionMode,
+                                enter = expandVertically(
+                                    animationSpec = tween(220, easing = FastOutSlowInEasing)
+                                ) + fadeIn(tween(180)),
+                                exit = shrinkVertically(
+                                    animationSpec = tween(190, easing = FastOutSlowInEasing)
+                                ) + fadeOut(tween(120))
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    if (uiState.errorMessage != null) {
+                                        SyncErrorInlineBanner(
+                                            message = uiState.errorMessage,
+                                            onRetry = onRefresh,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                        )
+                                    }
+
+                                    if (activeCollection == null && lastPlayed != null) {
+                                        ResumeHeroCard(
+                                            book = lastPlayed,
+                                            onResume = { onResumeLastPlayed(lastPlayed) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
+                                        )
+                                    }
+
+                                    CollectionFilterRow(
+                                        collections = uiState.collections,
+                                        selectedCollectionId = uiState.selectedCollectionId,
+                                        countForCollection = uiState::visibleCountFor,
+                                        onSelectCollection = onSelectCollection,
+                                        onCreateCollection = onStartCreateCollection,
+                                        modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
+                                    )
+
+                                    if (activeCollection != null) {
+                                        CollectionActionStrip(
+                                            bookCount = visibleBooks.size,
+                                            onEditBooks = { onStartEditCollection(activeCollection.id) },
+                                            onRename = { renamingCollection = activeCollection },
+                                            onDelete = { deletingCollection = activeCollection }
+                                        )
+                                    }
                                 }
                             }
-                        )
+
+                            AnimatedVisibility(
+                                visible = uiState.isSelectionMode,
+                                enter = expandVertically(
+                                    animationSpec = tween(200, easing = FastOutSlowInEasing)
+                                ) + fadeIn(tween(180)),
+                                exit = shrinkVertically(
+                                    animationSpec = tween(150, easing = FastOutSlowInEasing)
+                                ) + fadeOut(tween(110))
+                            ) {
+                                val hintText = when (uiState.selectionPurpose) {
+                                    SelectionPurpose.EDIT_COLLECTION -> {
+                                        val editingName = uiState.collections
+                                            .firstOrNull { it.id == uiState.editingCollectionId }
+                                            ?.name
+                                        if (editingName != null) {
+                                            "Choose audiobooks for \"$editingName\"."
+                                        } else {
+                                            "Choose audiobooks for this collection."
+                                        }
+                                    }
+                                    SelectionPurpose.CREATE_COLLECTION ->
+                                        "Select audiobooks to group into a new collection."
+                                    SelectionPurpose.ADD_TO_COLLECTION ->
+                                        "Select audiobooks to add to a collection."
+                                    SelectionPurpose.NONE -> ""
+                                }
+                                if (hintText.isNotEmpty()) {
+                                    Text(
+                                        text = hintText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (visibleBooks.isEmpty() && activeCollection != null && !uiState.isSelectionMode) {
+                        item(key = "empty_collection") {
+                            LibraryEmptyState(
+                                title = "No audiobooks in \"${activeCollection.name}\"",
+                                subtitle = "Pick books from your library to organize them here.",
+                                actionLabel = "Select audiobooks",
+                                onAction = { onStartEditCollection(activeCollection.id) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 48.dp)
+                            )
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = visibleBooks,
+                            key = { _, book -> book.url }
+                        ) { index, book ->
+                            Column(
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = tween(180),
+                                    placementSpec = spring(
+                                        stiffness = Spring.StiffnessMediumLow,
+                                        dampingRatio = Spring.DampingRatioNoBouncy
+                                    ),
+                                    fadeOutSpec = tween(130)
+                                )
+                            ) {
+                                AudiobookRow(
+                                    item = book,
+                                    progress = uiState.progressByBookId[book.url],
+                                    isSelectionMode = uiState.isSelectionMode,
+                                    isSelected = book.url in uiState.selectedBookIds,
+                                    onClick = {
+                                        if (uiState.isSelectionMode) {
+                                            onToggleBookSelection(book.url)
+                                        } else {
+                                            onOpenBook(book)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (uiState.isSelectionMode) {
+                                            onToggleBookSelection(book.url)
+                                        } else {
+                                            onLongPressBook(book.url)
+                                        }
+                                    }
+                                )
+                                if (index < visibleBooks.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    renamingCollection?.let { collection ->
+        CollectionNameDialog(
+            title = "Rename collection",
+            confirmLabel = "Rename",
+            initialName = collection.name,
+            onDismiss = { renamingCollection = null },
+            onConfirm = { updatedName ->
+                onRenameCollection(collection.id, updatedName)
+                renamingCollection = null
+            }
+        )
+    }
+
+    deletingCollection?.let { collection ->
+        DeleteCollectionDialog(
+            collectionName = collection.name,
+            onDismiss = { deletingCollection = null },
+            onConfirmDelete = {
+                onDeleteCollection(collection.id)
+                deletingCollection = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun CollectionFilterRow(
+    collections: List<BookCollection>,
+    selectedCollectionId: Long?,
+    countForCollection: (BookCollection) -> Int,
+    onSelectCollection: (Long?) -> Unit,
+    onCreateCollection: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        item(key = "chip_all") {
+            FilterChip(
+                selected = selectedCollectionId == null,
+                onClick = { onSelectCollection(null) },
+                label = { Text("All") }
+            )
+        }
+        items(collections, key = { it.id }) { collection ->
+            val count = countForCollection(collection)
+            val label = if (count > 0) "${collection.name} ($count)" else collection.name
+            FilterChip(
+                selected = selectedCollectionId == collection.id,
+                onClick = { onSelectCollection(collection.id) },
+                label = {
+                    Text(
+                        text = label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            )
+        }
+        item(key = "chip_new_collection") {
+            AssistChip(
+                onClick = onCreateCollection,
+                leadingIcon = {
+                    Icon(
+                        imageVector = AppIcons.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                label = { Text("Collection") }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CollectionActionStrip(
+    bookCount: Int,
+    onEditBooks: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val countLabel = if (bookCount == 1) "1 audiobook" else "$bookCount audiobooks"
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = countLabel,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(
+                onClick = onEditBooks,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Edit books")
+            }
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.MoreVert,
+                        contentDescription = "Collection options"
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Rename") },
+                        onClick = {
+                            menuExpanded = false
+                            onRename()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "Delete",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onDelete()
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AudiobookRow(
+    item: WebDavItem,
+    progress: BookProgressEntity?,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val displayTitle = BookTitleFormatter.format(item.name)
+    val hasProgress = progress != null && progress.positionMs > 0L
+    val progressFraction = if (hasProgress && progress.durationMs > 0L) {
+        ResumePositionCalculator.computeProgressFraction(progress.positionMs, progress.durationMs)
+    } else {
+        null
+    }
+
+    val rowBackground by animateColorAsState(
+        targetValue = if (isSelectionMode && isSelected) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "rowSelectionBackground"
+    )
+
+    // Constant horizontal geometry (start=16dp, 40dp leading slot, 12dp gap) prevents any
+    // text/progress horizontal jump when morphing into or out of selection mode.
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(rowBackground)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .heightIn(min = 68.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SelectionMorphBadge(
+            isSelectionMode = isSelectionMode,
+            isSelected = isSelected
+        )
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = displayTitle,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            val metaParts = buildList {
+                val sizeLabel = FileSizeFormatter.format(item.sizeBytes)
+                if (sizeLabel.isNotEmpty()) add(sizeLabel)
+                if (progress != null && progress.positionMs > 0L) {
+                    val posText = TimeFormatter.formatMs(progress.positionMs)
+                    if (progressFraction != null) {
+                        add("$posText (${(progressFraction * 100).toInt()}%)")
+                    } else {
+                        add(posText)
+                    }
+                }
+            }
+            if (metaParts.isNotEmpty()) {
+                Text(
+                    text = metaParts.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (progressFraction != null) {
+                LinearProgressIndicator(
+                    progress = { progressFraction },
+                    strokeCap = StrokeCap.Round,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                )
+            }
+        }
+    }
+}
+
+/**
+ * In-place 40dp badge that smoothly morphs between the audiobook headphones icon, an unselected
+ * selection ring, and a filled primary checkmark without shifting row typography.
+ */
+@Composable
+private fun SelectionMorphBadge(
+    isSelectionMode: Boolean,
+    isSelected: Boolean
+) {
+    val badgeState = when {
+        !isSelectionMode -> 0 // Normal audiobook badge
+        isSelected -> 2       // Checked selection circle
+        else -> 1             // Unchecked selection ring
+    }
+
+    val containerColor by animateColorAsState(
+        targetValue = when (badgeState) {
+            2 -> MaterialTheme.colorScheme.primary
+            1 -> MaterialTheme.colorScheme.surfaceContainerLow
+            else -> MaterialTheme.colorScheme.primaryContainer
+        },
+        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+        label = "badgeContainerColor"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when (badgeState) {
+            1 -> MaterialTheme.colorScheme.outline
+            2 -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.primaryContainer
+        },
+        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+        label = "badgeBorderColor"
+    )
+    val cornerRadius by animateDpAsState(
+        targetValue = if (isSelectionMode) 20.dp else 10.dp,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "badgeCornerRadius"
+    )
+    val badgeScale by animateFloatAsState(
+        targetValue = if (isSelectionMode && !isSelected) 0.88f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "badgeScale"
+    )
+
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(cornerRadius),
+        border = if (badgeState == 1) BorderStroke(1.5.dp, borderColor) else null,
+        modifier = Modifier
+            .size(40.dp)
+            .graphicsLayer {
+                scaleX = badgeScale
+                scaleY = badgeScale
+            }
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            AnimatedContent(
+                targetState = badgeState,
+                transitionSpec = {
+                    (fadeIn(tween(150)) + scaleIn(tween(170, easing = FastOutSlowInEasing), initialScale = 0.72f))
+                        .togetherWith(
+                            fadeOut(tween(100)) + scaleOut(tween(110), targetScale = 0.78f)
+                        )
+                },
+                label = "badgeIconMorph"
+            ) { state ->
+                when (state) {
+                    2 -> Icon(
+                        imageVector = AppIcons.Check,
+                        contentDescription = "Selected",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    1 -> Spacer(modifier = Modifier.size(20.dp))
+                    else -> Icon(
+                        imageVector = AppIcons.Headphones,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResumeHeroCard(
+    book: BookProgressEntity,
+    onResume: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val fraction = ResumePositionCalculator.computeProgressFraction(book.positionMs, book.durationMs)
+    val timeSummary = if (book.durationMs > 0L) {
+        "${TimeFormatter.formatMs(book.positionMs)} / ${TimeFormatter.formatMs(book.durationMs)}"
+    } else {
+        TimeFormatter.formatMs(book.positionMs)
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer
+        ),
+        modifier = modifier.clickable(onClick = onResume)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = BookTitleFormatter.format(book.title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = timeSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+                    )
+                }
+                Button(
+                    onClick = onResume,
+                    modifier = Modifier.heightIn(min = 44.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Play,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Resume")
+                }
+            }
+
+            if (book.durationMs > 0L) {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    strokeCap = StrokeCap.Round,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                    trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncErrorInlineBanner(
+    message: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
+            )
+            TextButton(
+                onClick = onRetry,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(
+                    text = "Retry",
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
             }
         }
     }
@@ -226,7 +852,7 @@ private fun LibraryWelcomeSetupState(
                     style = MaterialTheme.typography.titleLarge
                 )
                 Text(
-                    text = "Sign in to Koofr, Nextcloud, or any WebDAV server to browse and stream your DRM-free .m4b audiobooks without filling your phone storage.",
+                    text = "Sign in to Koofr, Nextcloud, or any WebDAV server to stream your DRM-free .m4b audiobooks without filling your phone storage.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -236,234 +862,6 @@ private fun LibraryWelcomeSetupState(
                 ) {
                     Text("Set Up WebDAV")
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LastPlayedCard(
-    book: BookProgressEntity,
-    onResume: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val fraction = ResumePositionCalculator.computeProgressFraction(book.positionMs, book.durationMs)
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer
-        ),
-        modifier = modifier.clickable(onClick = onResume)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "Continue listening",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    Text(
-                        text = BookTitleFormatter.format(book.title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val timeSummary = if (book.durationMs > 0L) {
-                        "${TimeFormatter.formatMs(book.positionMs)} / ${TimeFormatter.formatMs(book.durationMs)}"
-                    } else {
-                        TimeFormatter.formatMs(book.positionMs)
-                    }
-                    Text(
-                        text = timeSummary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-                Button(onClick = onResume) {
-                    Icon(
-                        imageVector = AppIcons.Play,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Resume")
-                }
-            }
-
-            if (book.durationMs > 0L) {
-                LinearProgressIndicator(
-                    progress = { fraction },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LibraryHeaderBar(
-    currentPathLabel: String,
-    canNavigateUp: Boolean,
-    isLoading: Boolean,
-    onNavigateUp: () -> Unit,
-    onRefresh: () -> Unit
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            if (canNavigateUp) {
-                IconButton(
-                    onClick = onNavigateUp,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = AppIcons.ArrowUpward,
-                        contentDescription = "Go up a folder"
-                    )
-                }
-            } else {
-                Spacer(modifier = Modifier.width(8.dp))
-            }
-            Text(
-                text = currentPathLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(
-                onClick = onRefresh,
-                enabled = !isLoading,
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(
-                    imageVector = AppIcons.Refresh,
-                    contentDescription = "Refresh folder"
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun WebDavItemRow(
-    item: WebDavItem,
-    progress: BookProgressEntity?,
-    onClick: () -> Unit
-) {
-    val displayTitle = if (item.isDirectory) item.name else BookTitleFormatter.format(item.name)
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Surface(
-                    color = if (item.isDirectory) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.primaryContainer
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (item.isDirectory) AppIcons.Folder else AppIcons.Headphones,
-                            contentDescription = if (item.isDirectory) "Folder" else "Audiobook",
-                            tint = if (item.isDirectory) {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Text(
-                        text = displayTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val metaParts = buildList {
-                        val sizeLabel = FileSizeFormatter.format(item.sizeBytes)
-                        if (!item.isDirectory && sizeLabel.isNotEmpty()) {
-                            add(sizeLabel)
-                        }
-                        if (!item.isDirectory && progress != null && progress.positionMs > 0L) {
-                            val posText = TimeFormatter.formatMs(progress.positionMs)
-                            if (progress.durationMs > 0L) {
-                                val pct = (ResumePositionCalculator.computeProgressFraction(
-                                    progress.positionMs,
-                                    progress.durationMs
-                                ) * 100).toInt()
-                                add("$posText ($pct%)")
-                            } else {
-                                add(posText)
-                            }
-                        }
-                    }
-                    if (metaParts.isNotEmpty()) {
-                        Text(
-                            text = metaParts.joinToString(" • "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            if (!item.isDirectory && progress != null && progress.positionMs > 0L && progress.durationMs > 0L) {
-                LinearProgressIndicator(
-                    progress = {
-                        ResumePositionCalculator.computeProgressFraction(
-                            progress.positionMs,
-                            progress.durationMs
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         }
     }
@@ -517,7 +915,10 @@ private fun LibraryErrorState(
 
 @Composable
 private fun LibraryEmptyState(
-    onRefresh: () -> Unit,
+    title: String,
+    subtitle: String,
+    actionLabel: String,
+    onAction: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -526,19 +927,19 @@ private fun LibraryEmptyState(
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "No audiobooks here",
+                text = title,
                 style = MaterialTheme.typography.titleMedium
             )
             Text(
-                text = "This folder has no subfolders or .m4b files.",
+                text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            OutlinedButton(onClick = onRefresh) {
-                Text("Refresh")
+            OutlinedButton(onClick = onAction) {
+                Text(actionLabel)
             }
         }
     }

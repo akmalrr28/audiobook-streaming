@@ -3,7 +3,7 @@ package com.example.audiobookstreamer.ui.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.example.audiobookstreamer.data.model.WebDavItem
+import com.example.audiobookstreamer.data.library.LibraryCollectionRepository
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
 import com.example.audiobookstreamer.data.progress.ProgressRepository
@@ -19,19 +19,21 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Manages WebDAV folder traversal, directory listing state, and saved playback progress.
+ * Manages the flat .m4b audiobook catalog (recursively discovered from WebDAV and cached in Room),
+ * saved playback progress, and local-only user collections with multi-select editing.
  */
 class LibraryViewModel(
     private val settingsRepository: SettingsRepository,
     private val webDavClient: WebDavClient,
-    private val progressRepository: ProgressRepository
+    private val progressRepository: ProgressRepository,
+    private val collectionRepository: LibraryCollectionRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LibraryUiState())
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
     private var latestSettings: WebDavSettings = WebDavSettings()
-    private var loadJob: Job? = null
+    private var syncJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -45,67 +47,176 @@ class LibraryViewModel(
             }
         }
         viewModelScope.launch {
+            collectionRepository.observeCachedBooks().collect { cachedBooks ->
+                _uiState.update { it.copy(allBooks = cachedBooks) }
+            }
+        }
+        viewModelScope.launch {
+            collectionRepository.observeCollections().collect { collections ->
+                _uiState.update { state ->
+                    val stillValidSelected = state.selectedCollectionId?.takeIf { id ->
+                        collections.any { it.id == id }
+                    }
+                    state.copy(
+                        collections = collections,
+                        selectedCollectionId = stillValidSelected
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
             settingsRepository.settingsFlow
                 .distinctUntilChangedBy { Triple(it.baseUrl, it.username, it.password) }
                 .collect { settings ->
                     latestSettings = settings
-                    resetToRootAndLoad(settings)
+                    syncLibrary(settings)
                 }
         }
     }
 
-    fun openFolder(item: WebDavItem) {
-        if (!item.isDirectory) return
-        val updatedBreadcrumbs = _uiState.value.breadcrumbs + FolderBreadcrumb(
-            name = item.name,
-            url = item.url
-        )
-        _uiState.update {
-            it.copy(
-                breadcrumbs = updatedBreadcrumbs,
-                items = emptyList(),
-                errorMessage = null,
-                errorType = LibraryErrorType.NONE
-            )
-        }
-        loadFolder(item.url)
-    }
-
-    fun navigateUp() {
-        val current = _uiState.value.breadcrumbs
-        if (current.size <= 1) return
-        val parentBreadcrumbs = current.dropLast(1)
-        val parentUrl = parentBreadcrumbs.last().url
-        _uiState.update {
-            it.copy(
-                breadcrumbs = parentBreadcrumbs,
-                items = emptyList(),
-                errorMessage = null,
-                errorType = LibraryErrorType.NONE
-            )
-        }
-        loadFolder(parentUrl)
-    }
-
     fun refresh() {
-        val targetUrl = _uiState.value.breadcrumbs.lastOrNull()?.url
-        if (targetUrl != null) {
-            loadFolder(targetUrl)
-        } else {
-            resetToRootAndLoad(latestSettings)
+        syncLibrary(latestSettings)
+    }
+
+    fun selectCollection(collectionId: Long?) {
+        _uiState.update {
+            it.copy(selectedCollectionId = collectionId)
         }
     }
 
-    private fun resetToRootAndLoad(settings: WebDavSettings) {
-        if (!settings.hasCredentials) {
-            loadJob?.cancel()
+    fun startCreateCollectionSelection() {
+        _uiState.update {
+            it.copy(
+                selectionPurpose = SelectionPurpose.CREATE_COLLECTION,
+                editingCollectionId = null,
+                selectedBookIds = emptySet()
+            )
+        }
+    }
+
+    fun startEditCollectionSelection(collectionId: Long) {
+        val current = _uiState.value.collections.firstOrNull { it.id == collectionId } ?: return
+        val knownUrls = _uiState.value.allBooks.mapTo(HashSet()) { it.url }
+        _uiState.update {
+            it.copy(
+                selectionPurpose = SelectionPurpose.EDIT_COLLECTION,
+                editingCollectionId = collectionId,
+                selectedBookIds = current.bookIds.filterTo(LinkedHashSet()) { it in knownUrls }
+            )
+        }
+    }
+
+    fun startAddSelectionWithBook(bookId: String) {
+        _uiState.update {
+            it.copy(
+                selectionPurpose = SelectionPurpose.ADD_TO_COLLECTION,
+                editingCollectionId = null,
+                selectedBookIds = setOf(bookId)
+            )
+        }
+    }
+
+    fun toggleBookSelection(bookId: String) {
+        _uiState.update { state ->
+            val updated = if (bookId in state.selectedBookIds) {
+                state.selectedBookIds - bookId
+            } else {
+                state.selectedBookIds + bookId
+            }
+            state.copy(selectedBookIds = updated)
+        }
+    }
+
+    fun exitSelectionMode() {
+        _uiState.update {
+            it.copy(
+                selectionPurpose = SelectionPurpose.NONE,
+                editingCollectionId = null,
+                selectedBookIds = emptySet()
+            )
+        }
+    }
+
+    fun createCollectionFromSelection(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val pickedIds = _uiState.value.selectedBookIds
+        viewModelScope.launch {
+            val newId = collectionRepository.createCollection(trimmed, pickedIds)
             _uiState.update { state ->
                 state.copy(
-                    breadcrumbs = emptyList(),
-                    items = emptyList(),
+                    selectedCollectionId = newId ?: state.selectedCollectionId,
+                    selectionPurpose = SelectionPurpose.NONE,
+                    editingCollectionId = null,
+                    selectedBookIds = emptySet()
+                )
+            }
+        }
+    }
+
+    fun saveEditedCollectionSelection() {
+        val collectionId = _uiState.value.editingCollectionId ?: return
+        val pickedIds = _uiState.value.selectedBookIds
+        viewModelScope.launch {
+            collectionRepository.replaceCollectionBooks(collectionId, pickedIds)
+            exitSelectionMode()
+        }
+    }
+
+    fun addSelectionToExistingCollection(collectionId: Long) {
+        val pickedIds = _uiState.value.selectedBookIds
+        if (pickedIds.isEmpty()) {
+            exitSelectionMode()
+            return
+        }
+        viewModelScope.launch {
+            collectionRepository.addBooksToCollection(collectionId, pickedIds)
+            _uiState.update { state ->
+                state.copy(
+                    selectedCollectionId = collectionId,
+                    selectionPurpose = SelectionPurpose.NONE,
+                    editingCollectionId = null,
+                    selectedBookIds = emptySet()
+                )
+            }
+        }
+    }
+
+    fun renameCollection(collectionId: Long, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            collectionRepository.renameCollection(collectionId, trimmed)
+        }
+    }
+
+    fun deleteCollection(collectionId: Long) {
+        viewModelScope.launch {
+            collectionRepository.deleteCollection(collectionId)
+            _uiState.update { state ->
+                if (state.selectedCollectionId == collectionId) {
+                    state.copy(selectedCollectionId = null)
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    private fun syncLibrary(settings: WebDavSettings) {
+        if (!settings.hasCredentials) {
+            syncJob?.cancel()
+            viewModelScope.launch {
+                collectionRepository.clearCachedBooks()
+            }
+            _uiState.update { state ->
+                state.copy(
                     isLoading = false,
-                    errorMessage = "Add your WebDAV URL, username, and password in Settings to browse your library.",
-                    errorType = LibraryErrorType.MISSING_CREDENTIALS
+                    errorMessage = "Add your WebDAV URL, username, and password in Settings to load your library.",
+                    errorType = LibraryErrorType.MISSING_CREDENTIALS,
+                    selectionPurpose = SelectionPurpose.NONE,
+                    editingCollectionId = null,
+                    selectedBookIds = emptySet()
                 )
             }
             return
@@ -113,11 +224,9 @@ class LibraryViewModel(
 
         val normalizedRoot = WebDavUrlResolver.normalizeDirectoryUrl(settings.baseUrl)?.toString()
         if (normalizedRoot == null) {
-            loadJob?.cancel()
+            syncJob?.cancel()
             _uiState.update { state ->
                 state.copy(
-                    breadcrumbs = emptyList(),
-                    items = emptyList(),
                     isLoading = false,
                     errorMessage = "Your WebDAV URL isn't valid. Check it in Settings.",
                     errorType = LibraryErrorType.OTHER
@@ -126,21 +235,8 @@ class LibraryViewModel(
             return
         }
 
-        _uiState.update { state ->
-            state.copy(
-                breadcrumbs = listOf(FolderBreadcrumb(name = "Library", url = normalizedRoot)),
-                items = emptyList(),
-                isLoading = true,
-                errorMessage = null,
-                errorType = LibraryErrorType.NONE
-            )
-        }
-        loadFolder(normalizedRoot)
-    }
-
-    private fun loadFolder(folderUrl: String) {
-        loadJob?.cancel()
-        loadJob = viewModelScope.launch {
+        syncJob?.cancel()
+        syncJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isLoading = true,
@@ -149,15 +245,13 @@ class LibraryViewModel(
                 )
             }
 
-            val result = webDavClient.listDirectory(
-                settings = latestSettings,
-                directoryUrl = folderUrl
-            )
+            val result = webDavClient.listAllAudiobooks(settings = settings)
             result.fold(
-                onSuccess = { items ->
+                onSuccess = { books ->
+                    collectionRepository.replaceCachedBooks(books)
                     _uiState.update {
                         it.copy(
-                            items = items,
+                            allBooks = books,
                             isLoading = false,
                             errorMessage = null,
                             errorType = LibraryErrorType.NONE
@@ -180,7 +274,7 @@ class LibraryViewModel(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = throwable.message ?: "Couldn't load this folder. Try again.",
+                            errorMessage = throwable.message ?: "Couldn't refresh your library. Try again.",
                             errorType = type
                         )
                     }
@@ -192,11 +286,17 @@ class LibraryViewModel(
     class Factory(
         private val settingsRepository: SettingsRepository,
         private val webDavClient: WebDavClient,
-        private val progressRepository: ProgressRepository
+        private val progressRepository: ProgressRepository,
+        private val collectionRepository: LibraryCollectionRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return LibraryViewModel(settingsRepository, webDavClient, progressRepository) as T
+            return LibraryViewModel(
+                settingsRepository,
+                webDavClient,
+                progressRepository,
+                collectionRepository
+            ) as T
         }
     }
 }

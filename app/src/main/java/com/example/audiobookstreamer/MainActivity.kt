@@ -27,7 +27,8 @@ class MainActivity : ComponentActivity() {
         LibraryViewModel.Factory(
             app.settingsRepository,
             app.webDavClient,
-            app.progressRepository
+            app.progressRepository,
+            app.libraryCollectionRepository
         )
     }
 

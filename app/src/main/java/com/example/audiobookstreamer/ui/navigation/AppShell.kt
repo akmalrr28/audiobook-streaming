@@ -1,12 +1,16 @@
 package com.example.audiobookstreamer.ui.navigation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -18,17 +22,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -37,8 +45,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audiobookstreamer.player.PlaybackPositionHelper
 import com.example.audiobookstreamer.ui.common.AppIcons
+import com.example.audiobookstreamer.ui.library.AddToCollectionSheet
+import com.example.audiobookstreamer.ui.library.CollectionNameDialog
+import com.example.audiobookstreamer.ui.library.LibraryErrorType
 import com.example.audiobookstreamer.ui.library.LibraryScreen
 import com.example.audiobookstreamer.ui.library.LibraryViewModel
+import com.example.audiobookstreamer.ui.library.SelectionPurpose
 import com.example.audiobookstreamer.ui.player.MiniPlayerBar
 import com.example.audiobookstreamer.ui.player.PlayerScreen
 import com.example.audiobookstreamer.ui.player.PlayerViewModel
@@ -70,6 +82,8 @@ fun AppShell(
 ) {
     var activeTab by rememberSaveable { mutableStateOf(AppTab.LIBRARY) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+    var showCreateCollectionDialog by remember { mutableStateOf(false) }
+    var showAddToCollectionSheet by remember { mutableStateOf(false) }
 
     val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
     val settingsForm by settingsViewModel.formState.collectAsStateWithLifecycle()
@@ -80,6 +94,9 @@ fun AppShell(
     LaunchedEffect(activeTab) {
         if (activeTab == AppTab.SETTINGS) {
             settingsViewModel.refreshCacheSize()
+            if (libraryState.isSelectionMode) {
+                libraryViewModel.exitSelectionMode()
+            }
         }
     }
 
@@ -100,16 +117,122 @@ fun AppShell(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp
 
+            val isLibrarySelection = activeTab == AppTab.LIBRARY && libraryState.isSelectionMode
+            val topBarContainerColor by animateColorAsState(
+                targetValue = if (isLibrarySelection) {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                label = "topBarContainerColor"
+            )
+
             Scaffold(
                 topBar = {
                     TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = topBarContainerColor
+                        ),
                         title = {
-                            Text(
+                            val titleText = if (isLibrarySelection) {
+                                val count = libraryState.selectedBookIds.size
+                                if (count == 0) "Select audiobooks" else "$count selected"
+                            } else {
                                 when (activeTab) {
                                     AppTab.LIBRARY -> "Library"
                                     AppTab.SETTINGS -> "Settings"
                                 }
-                            )
+                            }
+                            AnimatedContent(
+                                targetState = titleText,
+                                transitionSpec = {
+                                    (fadeIn(tween(170, easing = FastOutSlowInEasing)) +
+                                        slideInVertically(tween(170, easing = FastOutSlowInEasing)) { it / 4 })
+                                        .togetherWith(
+                                            fadeOut(tween(110)) +
+                                                slideOutVertically(tween(110)) { -it / 4 }
+                                        )
+                                },
+                                label = "topBarTitleTransition"
+                            ) { label ->
+                                Text(label)
+                            }
+                        },
+                        navigationIcon = {
+                            AnimatedVisibility(
+                                visible = isLibrarySelection,
+                                enter = fadeIn(tween(160)),
+                                exit = fadeOut(tween(110))
+                            ) {
+                                IconButton(
+                                    onClick = libraryViewModel::exitSelectionMode,
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Close,
+                                        contentDescription = "Cancel selection"
+                                    )
+                                }
+                            }
+                        },
+                        actions = {
+                            AnimatedContent(
+                                targetState = isLibrarySelection,
+                                transitionSpec = {
+                                    fadeIn(tween(160)).togetherWith(fadeOut(tween(110)))
+                                },
+                                label = "topBarActionsTransition"
+                            ) { inSelection ->
+                                if (inSelection) {
+                                    val selectedCount = libraryState.selectedBookIds.size
+                                    when (libraryState.selectionPurpose) {
+                                        SelectionPurpose.EDIT_COLLECTION -> {
+                                            TextButton(
+                                                onClick = libraryViewModel::saveEditedCollectionSelection
+                                            ) {
+                                                Text("Save")
+                                            }
+                                        }
+                                        SelectionPurpose.CREATE_COLLECTION -> {
+                                            TextButton(
+                                                onClick = { showCreateCollectionDialog = true },
+                                                enabled = selectedCount > 0
+                                            ) {
+                                                Text("Next")
+                                            }
+                                        }
+                                        SelectionPurpose.ADD_TO_COLLECTION -> {
+                                            TextButton(
+                                                onClick = {
+                                                    if (libraryState.collections.isNotEmpty()) {
+                                                        showAddToCollectionSheet = true
+                                                    } else {
+                                                        showCreateCollectionDialog = true
+                                                    }
+                                                },
+                                                enabled = selectedCount > 0
+                                            ) {
+                                                Text("Add")
+                                            }
+                                        }
+                                        SelectionPurpose.NONE -> Unit
+                                    }
+                                } else if (activeTab == AppTab.LIBRARY &&
+                                    libraryState.errorType != LibraryErrorType.MISSING_CREDENTIALS
+                                ) {
+                                    IconButton(
+                                        onClick = libraryViewModel::refresh,
+                                        enabled = !libraryState.isLoading,
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.Refresh,
+                                            contentDescription = "Refresh library"
+                                        )
+                                    }
+                                }
+                            }
                         }
                     )
                 },
@@ -184,7 +307,6 @@ fun AppShell(
                         when (activeTab) {
                             AppTab.LIBRARY -> LibraryScreen(
                                 uiState = libraryState,
-                                onOpenFolder = libraryViewModel::openFolder,
                                 onOpenBook = { book ->
                                     onPlaybackInitiated()
                                     playerViewModel.openBook(book)
@@ -193,7 +315,14 @@ fun AppShell(
                                     onPlaybackInitiated()
                                     playerViewModel.resumeBook(book)
                                 },
-                                onNavigateUp = libraryViewModel::navigateUp,
+                                onSelectCollection = libraryViewModel::selectCollection,
+                                onStartCreateCollection = libraryViewModel::startCreateCollectionSelection,
+                                onStartEditCollection = libraryViewModel::startEditCollectionSelection,
+                                onLongPressBook = libraryViewModel::startAddSelectionWithBook,
+                                onToggleBookSelection = libraryViewModel::toggleBookSelection,
+                                onExitSelectionMode = libraryViewModel::exitSelectionMode,
+                                onRenameCollection = libraryViewModel::renameCollection,
+                                onDeleteCollection = libraryViewModel::deleteCollection,
                                 onRefresh = libraryViewModel::refresh,
                                 onOpenSettings = { activeTab = AppTab.SETTINGS },
                                 modifier = contentModifier
@@ -309,6 +438,41 @@ fun AppShell(
                         .padding(innerPadding)
                 )
             }
+        }
+
+        if (showCreateCollectionDialog) {
+            val selectedCount = libraryState.selectedBookIds.size
+            CollectionNameDialog(
+                title = "New collection",
+                confirmLabel = "Create",
+                supportingNote = if (selectedCount == 1) {
+                    "1 audiobook selected. Stored on this device only."
+                } else {
+                    "$selectedCount audiobooks selected. Stored on this device only."
+                },
+                onDismiss = { showCreateCollectionDialog = false },
+                onConfirm = { name ->
+                    libraryViewModel.createCollectionFromSelection(name)
+                    showCreateCollectionDialog = false
+                }
+            )
+        }
+
+        if (showAddToCollectionSheet) {
+            AddToCollectionSheet(
+                selectedCount = libraryState.selectedBookIds.size,
+                collections = libraryState.collections,
+                countForCollection = libraryState::visibleCountFor,
+                onCreateNewCollection = {
+                    showAddToCollectionSheet = false
+                    showCreateCollectionDialog = true
+                },
+                onSelectCollection = { collectionId ->
+                    libraryViewModel.addSelectionToExistingCollection(collectionId)
+                    showAddToCollectionSheet = false
+                },
+                onDismiss = { showAddToCollectionSheet = false }
+            )
         }
     }
 }

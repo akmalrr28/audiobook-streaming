@@ -1,6 +1,7 @@
 package com.example.audiobookstreamer.ui.library
 
 import com.example.audiobookstreamer.data.db.BookProgressEntity
+import com.example.audiobookstreamer.data.library.BookCollection
 import com.example.audiobookstreamer.data.model.WebDavItem
 
 enum class LibraryErrorType {
@@ -11,26 +12,45 @@ enum class LibraryErrorType {
     OTHER
 }
 
-data class FolderBreadcrumb(
-    val name: String,
-    val url: String
-)
+enum class SelectionPurpose {
+    NONE,
+    CREATE_COLLECTION,
+    EDIT_COLLECTION,
+    ADD_TO_COLLECTION
+}
 
 /**
- * Immutable UI state for the WebDAV library browser and saved book progress indicators.
+ * Immutable UI state for the distilled flat .m4b Library and local-only custom collections.
  */
 data class LibraryUiState(
-    val breadcrumbs: List<FolderBreadcrumb> = emptyList(),
-    val items: List<WebDavItem> = emptyList(),
+    val allBooks: List<WebDavItem> = emptyList(),
+    val collections: List<BookCollection> = emptyList(),
+    val selectedCollectionId: Long? = null,
+    val selectionPurpose: SelectionPurpose = SelectionPurpose.NONE,
+    val editingCollectionId: Long? = null,
+    val selectedBookIds: Set<String> = emptySet(),
     val lastPlayedBook: BookProgressEntity? = null,
     val progressByBookId: Map<String, BookProgressEntity> = emptyMap(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val errorType: LibraryErrorType = LibraryErrorType.NONE
 ) {
-    val canNavigateUp: Boolean
-        get() = breadcrumbs.size > 1
+    val isSelectionMode: Boolean
+        get() = selectionPurpose != SelectionPurpose.NONE
 
-    val currentPathLabel: String
-        get() = if (breadcrumbs.isEmpty()) "Library" else breadcrumbs.joinToString(" / ") { it.name }
+    val activeCollection: BookCollection?
+        get() = selectedCollectionId?.let { id -> collections.firstOrNull { it.id == id } }
+
+    val visibleBooks: List<WebDavItem>
+        get() {
+            if (isSelectionMode) return allBooks
+            val collection = activeCollection ?: return allBooks
+            return allBooks.filter { it.url in collection.bookIds }
+        }
+
+    fun visibleCountFor(collection: BookCollection): Int {
+        if (allBooks.isEmpty()) return collection.bookIds.size
+        val knownUrls = allBooks.mapTo(HashSet(allBooks.size)) { it.url }
+        return collection.bookIds.count { it in knownUrls }
+    }
 }

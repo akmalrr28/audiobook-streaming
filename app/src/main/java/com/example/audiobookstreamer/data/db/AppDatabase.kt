@@ -8,16 +8,25 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * Local Room database persisting audiobook playback progress and extracted chapter lists.
+ * Local Room database persisting audiobook playback progress, extracted chapter lists,
+ * cached flat WebDAV .m4b catalog, and user-created local collections.
  */
 @Database(
-    entities = [BookProgressEntity::class, BookChapterEntity::class],
-    version = 2,
+    entities = [
+        BookProgressEntity::class,
+        BookChapterEntity::class,
+        LibraryBookEntity::class,
+        BookCollectionEntity::class,
+        CollectionBookEntity::class
+    ],
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun bookProgressDao(): BookProgressDao
     abstract fun bookChapterDao(): BookChapterDao
+    abstract fun libraryBookDao(): LibraryBookDao
+    abstract fun bookCollectionDao(): BookCollectionDao
 
     companion object {
         @Volatile
@@ -40,6 +49,49 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `library_books` (
+                        `book_id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `relative_path` TEXT NOT NULL,
+                        `size_bytes` INTEGER,
+                        `synced_at_ms` INTEGER NOT NULL,
+                        PRIMARY KEY(`book_id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `book_collections` (
+                        `collection_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `created_at_ms` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `collection_books` (
+                        `collection_id` INTEGER NOT NULL,
+                        `book_id` TEXT NOT NULL,
+                        `added_at_ms` INTEGER NOT NULL,
+                        PRIMARY KEY(`collection_id`, `book_id`),
+                        FOREIGN KEY(`collection_id`) REFERENCES `book_collections`(`collection_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_collection_books_collection_id` ON `collection_books` (`collection_id`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_collection_books_book_id` ON `collection_books` (`book_id`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -47,7 +99,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "audiobook_streamer.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { db ->
                         instance = db

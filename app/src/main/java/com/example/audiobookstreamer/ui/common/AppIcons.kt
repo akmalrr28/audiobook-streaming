@@ -276,6 +276,54 @@ object AppIcons {
         }
     }
 
+    val Add: ImageVector by lazy {
+        icon("Add") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(19f, 13f); horizontalLineTo(13f); verticalLineTo(19f)
+                horizontalLineTo(11f); verticalLineTo(13f); horizontalLineTo(5f)
+                verticalLineTo(11f); horizontalLineTo(11f); verticalLineTo(5f)
+                horizontalLineTo(13f); verticalLineTo(11f); horizontalLineTo(19f)
+                verticalLineTo(13f); close()
+            }
+        }
+    }
+
+    val Close: ImageVector by lazy {
+        icon("Close") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(19f, 6.41f); lineTo(17.59f, 5f); lineTo(12f, 10.59f)
+                lineTo(6.41f, 5f); lineTo(5f, 6.41f); lineTo(10.59f, 12f)
+                lineTo(5f, 17.59f); lineTo(6.41f, 19f); lineTo(12f, 13.41f)
+                lineTo(17.59f, 19f); lineTo(19f, 17.59f); lineTo(13.41f, 12f); close()
+            }
+        }
+    }
+
+    val Check: ImageVector by lazy {
+        icon("Check") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(9f, 16.17f); lineTo(4.83f, 12f); lineTo(3.41f, 13.41f)
+                lineTo(9f, 19f); lineTo(21f, 7f); lineTo(19.59f, 5.59f); close()
+            }
+        }
+    }
+
+    val MoreVert: ImageVector by lazy {
+        icon("MoreVert") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 8f); curveTo(13.1f, 8f, 14f, 7.1f, 14f, 6f)
+                curveTo(14f, 4.9f, 13.1f, 4f, 12f, 4f); curveTo(10.9f, 4f, 10f, 4.9f, 10f, 6f)
+                curveTo(10f, 7.1f, 10.9f, 8f, 12f, 8f); close()
+                moveTo(12f, 10f); curveTo(10.9f, 10f, 10f, 10.9f, 10f, 12f)
+                curveTo(10f, 13.1f, 10.9f, 14f, 12f, 14f); curveTo(13.1f, 14f, 14f, 13.1f, 14f, 12f)
+                curveTo(14f, 10.9f, 13.1f, 10f, 12f, 10f); close()
+                moveTo(12f, 16f); curveTo(10.9f, 16f, 10f, 16.9f, 10f, 18f)
+                curveTo(10f, 19.1f, 10.9f, 20f, 12f, 20f); curveTo(13.1f, 20f, 14f, 19.1f, 14f, 18f)
+                curveTo(14f, 16.9f, 13.1f, 16f, 12f, 16f); close()
+            }
+        }
+    }
+
     private inline fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector {
         return ImageVector.Builder(
             name = name,
