@@ -14,11 +14,14 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mp4.Mp4Extractor
+import com.example.audiobookstreamer.data.model.BookChapter
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.webdav.WebDavNetworkPool
+import com.example.audiobookstreamer.player.lazymp4.LazyM4bMediaSourceFactory
 
 /**
- * Builds ExoPlayer instances backed by [CacheDataSource] (tuned LRU [SimpleCache]) +
+ * Builds ExoPlayer instances backed by [LazyM4bMediaSourceFactory] (cloud-only lazy MP4 reader
+ * with automatic fallback to [Mp4Extractor]), [CacheDataSource] (tuned LRU [SimpleCache]) +
  * single-stream [OkHttpDataSource] sharing [WebDavNetworkPool] (HTTP/1.1 + persistent connections),
  * long-forward [DefaultLoadControl], exponential-backoff retry policy, wake lock, and audio focus.
  */
@@ -29,10 +32,11 @@ object StreamingPlayerFactory {
         context: Context,
         settingsProvider: () -> WebDavSettings,
         mediaCacheManager: MediaCacheManager,
-        maxCacheSizeMb: Int,
         transferTracker: NetworkTransferTracker,
         onRangeDiagnostics: (RangeDiagnostics) -> Unit,
-        onTransientLoadError: (attempt: Int, delayMs: Long) -> Unit
+        onTransientLoadError: (attempt: Int, delayMs: Long) -> Unit,
+        shouldLoadLazyChapters: (bookId: String) -> Boolean,
+        onLazyChaptersLoaded: (bookId: String, chapters: List<BookChapter>) -> Unit
     ): ExoPlayer {
         val okHttpClient = WebDavNetworkPool.baseClient.newBuilder()
             .addInterceptor(BasicAuthInterceptor(settingsProvider))
@@ -42,9 +46,8 @@ object StreamingPlayerFactory {
         val httpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
             .setTransferListener(transferTracker)
 
-        // Resolve live SimpleCache per DataSource open so clearAllCache()/reconfigureIfIdle()
-        // never leave ExoPlayer holding a released SimpleCache instance.
-        mediaCacheManager.getOrCreateCache(maxCacheSizeMb)
+        // Resolve live SimpleCache lazily on ExoPlayer's background Loader thread so Service.onCreate()
+        // never blocks the Main Thread and clearAllCache()/reconfigureIfIdle() stay safe.
         val cacheDataSourceFactory = DataSource.Factory {
             val activeCache = mediaCacheManager.getOrCreateCache(settingsProvider().maxCacheSizeMb)
             val cacheSinkFactory = CacheDataSink.Factory()
@@ -67,9 +70,17 @@ object StreamingPlayerFactory {
         val extractorsFactory = DefaultExtractorsFactory()
             .setMp4ExtractorFlags(Mp4Extractor.FLAG_DISABLE_ARTWORK_METADATA)
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(context, extractorsFactory)
+        val fallbackMediaSourceFactory = DefaultMediaSourceFactory(context, extractorsFactory)
             .setDataSourceFactory(cacheDataSourceFactory)
             .setLoadErrorHandlingPolicy(loadErrorPolicy)
+
+        val mediaSourceFactory = LazyM4bMediaSourceFactory(
+            dataSourceFactory = cacheDataSourceFactory,
+            fallbackFactory = fallbackMediaSourceFactory,
+            loadErrorHandlingPolicy = loadErrorPolicy,
+            shouldLoadChapters = shouldLoadLazyChapters,
+            onChaptersLoaded = onLazyChaptersLoaded
+        )
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(

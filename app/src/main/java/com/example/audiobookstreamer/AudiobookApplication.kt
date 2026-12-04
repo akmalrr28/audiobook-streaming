@@ -66,6 +66,8 @@ class AudiobookApplication : Application() {
                     status == PlaybackStatus.BUFFERING ||
                     status == PlaybackStatus.READY ||
                     status == PlaybackStatus.RECONNECTING
+                // Pre-warm SimpleCache on Dispatchers.IO so AudiobookPlaybackService.onCreate() never stalls Main Thread.
+                mediaCacheManager.getOrCreateCache(settings.maxCacheSizeMb)
                 mediaCacheManager.reconfigureIfIdle(settings.maxCacheSizeMb, isPlayerActive)
 
                 val shouldPreload = settings.wifiPreloadEnabled && settings.hasCredentials

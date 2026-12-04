@@ -26,7 +26,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -63,6 +65,8 @@ class PlaybackSessionManager(
     private var lastKnownPositionMs: Long = 0L
     private var serviceReconnectAttempt: Int = 0
     private var persistedChaptersSignature: List<BookChapter> = emptyList()
+    @Volatile
+    private var awaitingLazyChaptersForBookId: String? = null
 
     private val transferTracker = NetworkTransferTracker { stats ->
         stateStore.update { it.copy(transferStats = stats) }
@@ -72,7 +76,6 @@ class PlaybackSessionManager(
         context = appContext,
         settingsProvider = settingsProvider,
         mediaCacheManager = mediaCacheManager,
-        maxCacheSizeMb = settingsProvider().maxCacheSizeMb,
         transferTracker = transferTracker,
         onRangeDiagnostics = { diagnostics ->
             stateStore.update {
@@ -89,6 +92,28 @@ class PlaybackSessionManager(
                     isReconnecting = true,
                     reconnectAttempt = attempt
                 )
+            }
+        },
+        shouldLoadLazyChapters = { bookId ->
+            val needsLoad = bookId == activeBookId && persistedChaptersSignature.isEmpty()
+            if (needsLoad) {
+                awaitingLazyChaptersForBookId = bookId
+            }
+            needsLoad
+        },
+        onLazyChaptersLoaded = { bookId, chapters ->
+            scope.launch {
+                if (awaitingLazyChaptersForBookId == bookId) {
+                    awaitingLazyChaptersForBookId = null
+                }
+                if (activeBookId != bookId) return@launch
+                applyChapters(chapters)
+                if (chapters.isNotEmpty() && chapters != persistedChaptersSignature) {
+                    persistedChaptersSignature = chapters
+                    scope.launch(NonCancellable) {
+                        chapterCacheRepository.saveChapters(bookId, chapters)
+                    }
+                }
             }
         }
     )
@@ -177,7 +202,10 @@ class PlaybackSessionManager(
                         chapterCacheRepository.saveChapters(bookId, extracted)
                     }
                 }
-            } else if (tracks.groups.isNotEmpty() && stateStore.current.chapters.isEmpty()) {
+            } else if (tracks.groups.isNotEmpty() &&
+                stateStore.current.chapters.isEmpty() &&
+                awaitingLazyChaptersForBookId != activeBookId
+            ) {
                 applyChapters(emptyList())
             }
         }
@@ -263,10 +291,14 @@ class PlaybackSessionManager(
             lastKnownPositionMs = 0L
             serviceReconnectAttempt = 0
             persistedChaptersSignature = emptyList()
+            awaitingLazyChaptersForBookId = null
             transferTracker.reset()
 
-            val savedProgress = progressRepository.getProgress(bookId)
-            val cachedChapters = chapterCacheRepository.getChapters(bookId)
+            val (savedProgress, cachedChapters) = coroutineScope {
+                val progressDeferred = async { progressRepository.getProgress(bookId) }
+                val chaptersDeferred = async { chapterCacheRepository.getChapters(bookId) }
+                progressDeferred.await() to chaptersDeferred.await()
+            }
             persistedChaptersSignature = cachedChapters
 
             val resumeMs = ResumePositionCalculator.computeResumePositionMs(
@@ -363,6 +395,7 @@ class PlaybackSessionManager(
         lastKnownPositionMs = 0L
         serviceReconnectAttempt = 0
         persistedChaptersSignature = emptyList()
+        awaitingLazyChaptersForBookId = null
         transferTracker.reset()
         stateStore.set(PlayerUiState())
         sessionPlayer.refreshChapterControls()
