@@ -3,6 +3,7 @@ package com.example.audiobookstreamer.ui.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.audiobookstreamer.data.library.BookCoverRepository
 import com.example.audiobookstreamer.data.library.LibraryCollectionRepository
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
@@ -26,7 +27,8 @@ class LibraryViewModel(
     private val settingsRepository: SettingsRepository,
     private val webDavClient: WebDavClient,
     private val progressRepository: ProgressRepository,
-    private val collectionRepository: LibraryCollectionRepository
+    private val collectionRepository: LibraryCollectionRepository,
+    private val coverRepository: BookCoverRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LibraryUiState())
@@ -34,11 +36,15 @@ class LibraryViewModel(
 
     private var latestSettings: WebDavSettings = WebDavSettings()
     private var syncJob: Job? = null
+    private var coverPrefetchJob: Job? = null
 
     init {
         viewModelScope.launch {
             progressRepository.observeLastPlayed().collect { lastPlayed ->
                 _uiState.update { it.copy(lastPlayedBook = lastPlayed) }
+                if (lastPlayed != null) {
+                    coverRepository.loadCachedPaths(listOf(lastPlayed.bookId))
+                }
             }
         }
         viewModelScope.launch {
@@ -47,8 +53,17 @@ class LibraryViewModel(
             }
         }
         viewModelScope.launch {
+            coverRepository.coverPaths.collect { coverMap ->
+                _uiState.update { it.copy(coverPathsByBookId = coverMap) }
+            }
+        }
+        viewModelScope.launch {
             collectionRepository.observeCachedBooks().collect { cachedBooks ->
                 _uiState.update { it.copy(allBooks = cachedBooks) }
+                if (cachedBooks.isNotEmpty()) {
+                    coverRepository.loadCachedPaths(cachedBooks.map { it.url })
+                    scheduleCoverPrefetch(cachedBooks.map { it.url })
+                }
             }
         }
         viewModelScope.launch {
@@ -75,7 +90,20 @@ class LibraryViewModel(
     }
 
     fun refresh() {
+        coverRepository.clearMissingMarkers()
         syncLibrary(latestSettings)
+    }
+
+    private fun scheduleCoverPrefetch(bookUrls: List<String>) {
+        if (!latestSettings.hasCredentials || bookUrls.isEmpty()) return
+        val prioritized = buildList {
+            _uiState.value.lastPlayedBook?.bookId?.takeIf { it.isNotBlank() }?.let { add(it) }
+            addAll(bookUrls)
+        }.distinct()
+        coverPrefetchJob?.cancel()
+        coverPrefetchJob = viewModelScope.launch {
+            coverRepository.prefetchMissingCovers(prioritized, latestSettings)
+        }
     }
 
     fun selectCollection(collectionId: Long?) {
@@ -257,6 +285,7 @@ class LibraryViewModel(
                             errorType = LibraryErrorType.NONE
                         )
                     }
+                    scheduleCoverPrefetch(books.map { it.url })
                 },
                 onFailure = { throwable ->
                     val type = when (throwable) {
@@ -287,7 +316,8 @@ class LibraryViewModel(
         private val settingsRepository: SettingsRepository,
         private val webDavClient: WebDavClient,
         private val progressRepository: ProgressRepository,
-        private val collectionRepository: LibraryCollectionRepository
+        private val collectionRepository: LibraryCollectionRepository,
+        private val coverRepository: BookCoverRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -295,7 +325,8 @@ class LibraryViewModel(
                 settingsRepository,
                 webDavClient,
                 progressRepository,
-                collectionRepository
+                collectionRepository,
+                coverRepository
             ) as T
         }
     }

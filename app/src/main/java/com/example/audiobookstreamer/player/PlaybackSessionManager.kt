@@ -13,6 +13,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import com.example.audiobookstreamer.data.library.BookCoverRepository
 import com.example.audiobookstreamer.data.model.BookChapter
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
@@ -47,7 +48,8 @@ class PlaybackSessionManager(
     private val progressRepository: ProgressRepository,
     private val chapterCacheRepository: ChapterCacheRepository,
     private val mediaCacheManager: MediaCacheManager,
-    private val stateStore: PlaybackStateStore
+    private val stateStore: PlaybackStateStore,
+    private val bookCoverRepository: BookCoverRepository? = null
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -113,6 +115,13 @@ class PlaybackSessionManager(
                     scope.launch(NonCancellable) {
                         chapterCacheRepository.saveChapters(bookId, chapters)
                     }
+                }
+            }
+        },
+        onLazyMetadataHook = bookCoverRepository?.let { repo ->
+            { bookId, header, reader ->
+                if (!repo.hasCachedCover(bookId)) {
+                    repo.extractFromParsedHeaderSync(bookId, header, reader)
                 }
             }
         }

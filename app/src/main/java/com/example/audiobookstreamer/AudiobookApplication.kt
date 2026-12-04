@@ -2,6 +2,7 @@ package com.example.audiobookstreamer
 
 import android.app.Application
 import com.example.audiobookstreamer.data.db.AppDatabase
+import com.example.audiobookstreamer.data.library.BookCoverRepository
 import com.example.audiobookstreamer.data.library.LibraryCollectionRepository
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
@@ -44,6 +45,18 @@ class AudiobookApplication : Application() {
         LibraryCollectionRepository(
             libraryBookDao = database.libraryBookDao(),
             collectionDao = database.bookCollectionDao()
+        )
+    }
+
+    val bookCoverRepository by lazy {
+        BookCoverRepository(
+            context = applicationContext,
+            isPlaybackBusy = {
+                val status = playbackStateStore.current.status
+                status == PlaybackStatus.LOADING ||
+                    status == PlaybackStatus.BUFFERING ||
+                    status == PlaybackStatus.RECONNECTING
+            }
         )
     }
 

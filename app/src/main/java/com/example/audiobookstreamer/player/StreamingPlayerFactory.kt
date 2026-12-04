@@ -17,7 +17,9 @@ import androidx.media3.extractor.mp4.Mp4Extractor
 import com.example.audiobookstreamer.data.model.BookChapter
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.webdav.WebDavNetworkPool
+import com.example.audiobookstreamer.player.lazymp4.ByteRangeReader
 import com.example.audiobookstreamer.player.lazymp4.LazyM4bMediaSourceFactory
+import com.example.audiobookstreamer.player.lazymp4.LazyMp4Header
 
 /**
  * Builds ExoPlayer instances backed by [LazyM4bMediaSourceFactory] (cloud-only lazy MP4 reader
@@ -36,7 +38,8 @@ object StreamingPlayerFactory {
         onRangeDiagnostics: (RangeDiagnostics) -> Unit,
         onTransientLoadError: (attempt: Int, delayMs: Long) -> Unit,
         shouldLoadLazyChapters: (bookId: String) -> Boolean,
-        onLazyChaptersLoaded: (bookId: String, chapters: List<BookChapter>) -> Unit
+        onLazyChaptersLoaded: (bookId: String, chapters: List<BookChapter>) -> Unit,
+        onLazyMetadataHook: ((bookId: String, header: LazyMp4Header, reader: ByteRangeReader) -> Unit)? = null
     ): ExoPlayer {
         val okHttpClient = WebDavNetworkPool.baseClient.newBuilder()
             .addInterceptor(BasicAuthInterceptor(settingsProvider))
@@ -79,7 +82,8 @@ object StreamingPlayerFactory {
             fallbackFactory = fallbackMediaSourceFactory,
             loadErrorHandlingPolicy = loadErrorPolicy,
             shouldLoadChapters = shouldLoadLazyChapters,
-            onChaptersLoaded = onLazyChaptersLoaded
+            onChaptersLoaded = onLazyChaptersLoaded,
+            onBackgroundMetadataHook = onLazyMetadataHook
         )
 
         val loadControl = DefaultLoadControl.Builder()

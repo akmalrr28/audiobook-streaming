@@ -65,10 +65,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.data.db.BookProgressEntity
@@ -137,6 +139,7 @@ fun LibraryScreen(
                 if (lastPlayed != null) {
                     ResumeHeroCard(
                         book = lastPlayed,
+                        coverPath = uiState.coverPathsByBookId[lastPlayed.bookId],
                         onResume = { onResumeLastPlayed(lastPlayed) },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -165,6 +168,7 @@ fun LibraryScreen(
                 if (lastPlayed != null) {
                     ResumeHeroCard(
                         book = lastPlayed,
+                        coverPath = uiState.coverPathsByBookId[lastPlayed.bookId],
                         onResume = { onResumeLastPlayed(lastPlayed) },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -184,6 +188,7 @@ fun LibraryScreen(
                 if (lastPlayed != null) {
                     ResumeHeroCard(
                         book = lastPlayed,
+                        coverPath = uiState.coverPathsByBookId[lastPlayed.bookId],
                         onResume = { onResumeLastPlayed(lastPlayed) },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -231,6 +236,7 @@ fun LibraryScreen(
                                     if (activeCollection == null && lastPlayed != null) {
                                         ResumeHeroCard(
                                             book = lastPlayed,
+                                            coverPath = uiState.coverPathsByBookId[lastPlayed.bookId],
                                             onResume = { onResumeLastPlayed(lastPlayed) },
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -326,6 +332,7 @@ fun LibraryScreen(
                                 AudiobookRow(
                                     item = book,
                                     progress = uiState.progressByBookId[book.url],
+                                    coverPath = uiState.coverPathsByBookId[book.url],
                                     isSelectionMode = uiState.isSelectionMode,
                                     isSelected = book.url in uiState.selectedBookIds,
                                     onClick = {
@@ -348,7 +355,7 @@ fun LibraryScreen(
                                     HorizontalDivider(
                                         thickness = 0.5.dp,
                                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                                        modifier = Modifier.padding(start = 86.dp, end = 16.dp)
                                     )
                                 }
                             }
@@ -510,6 +517,7 @@ private fun CollectionActionStrip(
 private fun AudiobookRow(
     item: WebDavItem,
     progress: BookProgressEntity?,
+    coverPath: String?,
     isSelectionMode: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -533,7 +541,7 @@ private fun AudiobookRow(
         label = "rowSelectionBackground"
     )
 
-    // Constant horizontal geometry (start=16dp, 40dp leading slot, 12dp gap) prevents any
+    // Constant horizontal geometry (start=16dp, 56dp cover slot, 14dp gap) prevents any
     // text/progress horizontal jump when morphing into or out of selection mode.
     Row(
         modifier = Modifier
@@ -543,12 +551,14 @@ private fun AudiobookRow(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .heightIn(min = 68.dp)
+            .heightIn(min = 80.dp)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        SelectionMorphBadge(
+        SelectionCoverBadge(
+            coverPath = coverPath,
+            title = displayTitle,
             isSelectionMode = isSelectionMode,
             isSelected = isSelected
         )
@@ -606,88 +616,114 @@ private fun AudiobookRow(
 }
 
 /**
- * In-place 40dp badge that smoothly morphs between the audiobook headphones icon, an unselected
- * selection ring, and a filled primary checkmark without shifting row typography.
+ * Bold 56dp audiobook cover art that stays recognizable in multi-select mode while smoothly
+ * morphing its border, scrim, and centered selection ring/checkmark in place.
  */
 @Composable
-private fun SelectionMorphBadge(
+private fun SelectionCoverBadge(
+    coverPath: String?,
+    title: String,
     isSelectionMode: Boolean,
     isSelected: Boolean
 ) {
-    val badgeState = when {
-        !isSelectionMode -> 0 // Normal audiobook badge
-        isSelected -> 2       // Checked selection circle
-        else -> 1             // Unchecked selection ring
-    }
-
-    val containerColor by animateColorAsState(
-        targetValue = when (badgeState) {
-            2 -> MaterialTheme.colorScheme.primary
-            1 -> MaterialTheme.colorScheme.surfaceContainerLow
-            else -> MaterialTheme.colorScheme.primaryContainer
-        },
-        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
-        label = "badgeContainerColor"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = when (badgeState) {
-            1 -> MaterialTheme.colorScheme.outline
-            2 -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.primaryContainer
-        },
-        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
-        label = "badgeBorderColor"
-    )
-    val cornerRadius by animateDpAsState(
-        targetValue = if (isSelectionMode) 20.dp else 10.dp,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-        label = "badgeCornerRadius"
-    )
-    val badgeScale by animateFloatAsState(
-        targetValue = if (isSelectionMode && !isSelected) 0.88f else 1f,
+    val coverScale by animateFloatAsState(
+        targetValue = if (isSelectionMode && !isSelected) 0.94f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium
         ),
-        label = "badgeScale"
+        label = "coverSelectionScale"
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (isSelectionMode && isSelected) 2.dp else 0.5.dp,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "coverBorderWidth"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelectionMode && isSelected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        },
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "coverBorderColor"
+    )
+    val scrimColor by animateColorAsState(
+        targetValue = when {
+            !isSelectionMode -> Color.Transparent
+            isSelected -> Color.Black.copy(alpha = 0.34f)
+            else -> Color.Black.copy(alpha = 0.22f)
+        },
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "coverSelectionScrim"
     )
 
-    Surface(
-        color = containerColor,
-        shape = RoundedCornerShape(cornerRadius),
-        border = if (badgeState == 1) BorderStroke(1.5.dp, borderColor) else null,
+    Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(56.dp)
             .graphicsLayer {
-                scaleX = badgeScale
-                scaleY = badgeScale
-            }
+                scaleX = coverScale
+                scaleY = coverScale
+            },
+        contentAlignment = Alignment.Center
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            AnimatedContent(
-                targetState = badgeState,
-                transitionSpec = {
-                    (fadeIn(tween(150)) + scaleIn(tween(170, easing = FastOutSlowInEasing), initialScale = 0.72f))
-                        .togetherWith(
-                            fadeOut(tween(100)) + scaleOut(tween(110), targetScale = 0.78f)
-                        )
-                },
-                label = "badgeIconMorph"
-            ) { state ->
-                when (state) {
-                    2 -> Icon(
-                        imageVector = AppIcons.Check,
-                        contentDescription = "Selected",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    1 -> Spacer(modifier = Modifier.size(20.dp))
-                    else -> Icon(
-                        imageVector = AppIcons.Headphones,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(20.dp)
-                    )
+        BookCoverThumbnail(
+            coverPath = coverPath,
+            contentDescription = title,
+            size = 56.dp,
+            cornerRadius = 10.dp,
+            border = BorderStroke(borderWidth, borderColor),
+            shadowElevation = if (isSelectionMode && isSelected) 2.dp else 1.dp
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(10.dp))
+                .background(scrimColor),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedVisibility(
+                visible = isSelectionMode,
+                enter = fadeIn(tween(150)) + scaleIn(tween(170, easing = FastOutSlowInEasing), initialScale = 0.72f),
+                exit = fadeOut(tween(110)) + scaleOut(tween(120), targetScale = 0.76f)
+            ) {
+                val indicatorBg by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        Color.Black.copy(alpha = 0.35f)
+                    },
+                    animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing),
+                    label = "selectionIndicatorBg"
+                )
+                Surface(
+                    color = indicatorBg,
+                    shape = RoundedCornerShape(14.dp),
+                    border = if (isSelected) null else BorderStroke(1.75.dp, Color.White.copy(alpha = 0.9f)),
+                    modifier = Modifier.size(26.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        AnimatedContent(
+                            targetState = isSelected,
+                            transitionSpec = {
+                                (fadeIn(tween(140)) + scaleIn(tween(150), initialScale = 0.7f))
+                                    .togetherWith(fadeOut(tween(90)))
+                            },
+                            label = "selectionCheckIcon"
+                        ) { checked ->
+                            if (checked) {
+                                Icon(
+                                    imageVector = AppIcons.Check,
+                                    contentDescription = "Selected",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -697,9 +733,11 @@ private fun SelectionMorphBadge(
 @Composable
 private fun ResumeHeroCard(
     book: BookProgressEntity,
+    coverPath: String?,
     onResume: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val displayTitle = BookTitleFormatter.format(book.title)
     val fraction = ResumePositionCalculator.computeProgressFraction(book.positionMs, book.durationMs)
     val timeSummary = if (book.durationMs > 0L) {
         "${TimeFormatter.formatMs(book.positionMs)} / ${TimeFormatter.formatMs(book.durationMs)}"
@@ -708,7 +746,7 @@ private fun ResumeHeroCard(
     }
 
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer
         ),
@@ -716,22 +754,36 @@ private fun ResumeHeroCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                BookCoverThumbnail(
+                    coverPath = coverPath,
+                    contentDescription = displayTitle,
+                    size = 84.dp,
+                    cornerRadius = 12.dp,
+                    fallbackContainerColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f),
+                    fallbackIconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    fallbackIconSize = 30.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.14f)
+                    ),
+                    shadowElevation = 3.dp
+                )
+
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = BookTitleFormatter.format(book.title),
+                        text = displayTitle,
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -739,20 +791,24 @@ private fun ResumeHeroCard(
                     Text(
                         text = timeSummary,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                }
-                Button(
-                    onClick = onResume,
-                    modifier = Modifier.heightIn(min = 44.dp)
-                ) {
-                    Icon(
-                        imageVector = AppIcons.Play,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Resume")
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = onResume,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 40.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Play,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Resume")
+                    }
                 }
             }
 

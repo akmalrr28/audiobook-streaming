@@ -41,7 +41,8 @@ class LazyM4bMediaSource(
     private val fallbackMediaSource: MediaSource,
     private val loadErrorHandlingPolicy: LoadErrorHandlingPolicy,
     private val shouldLoadChapters: (bookId: String) -> Boolean,
-    private val onChaptersLoaded: (bookId: String, chapters: List<BookChapter>) -> Unit
+    private val onChaptersLoaded: (bookId: String, chapters: List<BookChapter>) -> Unit,
+    private val onBackgroundMetadataHook: ((bookId: String, header: LazyMp4Header, reader: ByteRangeReader) -> Unit)? = null
 ) : CompositeMediaSource<Int>() {
 
     private val uri: Uri = requireNotNull(mediaItem.localConfiguration?.uri) {
@@ -226,23 +227,29 @@ class LazyM4bMediaSource(
 
         val index = sampleIndex ?: return
         val reader = pagedReader ?: return
-        if (!needsBackgroundChapterLoad) {
+        val hasHook = onBackgroundMetadataHook != null
+        if (!needsBackgroundChapterLoad && !hasHook) {
             Log.d(TAG, "Skipping remote chapter fetch (chapters already cached in Room)")
             return
         }
 
         val executor = chapterExecutor ?: Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "LazyM4bChapters").apply { isDaemon = true }
+            Thread(runnable, "LazyM4bMetadata").apply { isDaemon = true }
         }.also { chapterExecutor = it }
 
         chapterFuture = executor.submit {
-            runCatching {
-                LazyMp4ChapterLoader.loadChapters(index.header, reader)
-            }.onSuccess { chapters ->
-                Log.i(TAG, "Background lazy chapter load complete (${chapters.size} chapters)")
-                onChaptersLoaded(bookId, chapters)
-            }.onFailure { err ->
-                Log.w(TAG, "Background lazy chapter load failed: ${err.javaClass.simpleName}: ${err.message}")
+            if (needsBackgroundChapterLoad) {
+                runCatching {
+                    LazyMp4ChapterLoader.loadChapters(index.header, reader)
+                }.onSuccess { chapters ->
+                    Log.i(TAG, "Background lazy chapter load complete (${chapters.size} chapters)")
+                    onChaptersLoaded(bookId, chapters)
+                }.onFailure { err ->
+                    Log.w(TAG, "Background lazy chapter load failed: ${err.javaClass.simpleName}: ${err.message}")
+                }
+            }
+            onBackgroundMetadataHook?.let { hook ->
+                runCatching { hook(bookId, index.header, reader) }
             }
         }
     }
