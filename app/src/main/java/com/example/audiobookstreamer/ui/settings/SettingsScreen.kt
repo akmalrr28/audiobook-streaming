@@ -24,6 +24,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,6 +57,7 @@ fun SettingsScreen(
     onSaveClick: () -> Unit,
     onMaxCacheSizeChange: (Int) -> Unit,
     onMaxCacheSizeCommitted: () -> Unit,
+    onWifiPreloadChange: (Boolean) -> Unit,
     onClearCacheClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -263,6 +265,33 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Preload on Wi-Fi",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "Quietly caches your latest book's header and resume point on Wi-Fi for faster starts.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = formState.wifiPreloadEnabled,
+                        onCheckedChange = onWifiPreloadChange
+                    )
+                }
 
                 OutlinedButton(
                     onClick = { showClearCacheDialog = true },

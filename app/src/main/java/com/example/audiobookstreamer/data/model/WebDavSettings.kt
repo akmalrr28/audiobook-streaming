@@ -10,7 +10,8 @@ data class WebDavSettings(
     val username: String = "",
     val password: String = "",
     val lastFilePath: String = "",
-    val maxCacheSizeMb: Int = CacheConfig.DEFAULT_CACHE_MB
+    val maxCacheSizeMb: Int = CacheConfig.DEFAULT_CACHE_MB,
+    val wifiPreloadEnabled: Boolean = true
 ) {
     val hasCredentials: Boolean
         get() = baseUrl.isNotBlank() && username.isNotBlank() && password.isNotBlank()
@@ -18,7 +19,7 @@ data class WebDavSettings(
     override fun toString(): String {
         val redactedPassword = if (password.isEmpty()) "<empty>" else "<redacted>"
         return "WebDavSettings(baseUrl='$baseUrl', username='$username', password=$redactedPassword, " +
-            "lastFilePath='$lastFilePath', maxCacheSizeMb=$maxCacheSizeMb)"
+            "lastFilePath='$lastFilePath', maxCacheSizeMb=$maxCacheSizeMb, wifiPreloadEnabled=$wifiPreloadEnabled)"
     }
 
     companion object {

@@ -25,6 +25,7 @@ data class SettingsFormState(
     val username: String = "",
     val password: String = "",
     val maxCacheSizeMb: Int = CacheConfig.DEFAULT_CACHE_MB,
+    val wifiPreloadEnabled: Boolean = true,
     val currentCacheBytes: Long = 0L,
     val isSaving: Boolean = false,
     val isTestingConnection: Boolean = false,
@@ -54,7 +55,8 @@ class SettingsViewModel(
                     baseUrl = saved.baseUrl,
                     username = saved.username,
                     password = saved.password,
-                    maxCacheSizeMb = saved.maxCacheSizeMb
+                    maxCacheSizeMb = saved.maxCacheSizeMb,
+                    wifiPreloadEnabled = saved.wifiPreloadEnabled
                 )
             }
         }
@@ -89,6 +91,22 @@ class SettingsViewModel(
             _formState.update {
                 it.copy(cacheFeedbackMessage = "Cache limit saved ($sizeMb MB).")
             }
+        }
+    }
+
+    fun onWifiPreloadChange(enabled: Boolean) {
+        _formState.update {
+            it.copy(
+                wifiPreloadEnabled = enabled,
+                cacheFeedbackMessage = if (enabled) {
+                    "Wi-Fi preload enabled."
+                } else {
+                    "Wi-Fi preload disabled."
+                }
+            )
+        }
+        viewModelScope.launch {
+            settingsRepository.saveWifiPreloadEnabled(enabled)
         }
     }
 

@@ -3,6 +3,7 @@ package com.example.audiobookstreamer.data.preferences
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -36,7 +37,8 @@ class SettingsRepository(
             lastFilePath = prefs[KEY_LAST_FILE_PATH].orEmpty(),
             maxCacheSizeMb = CacheConfig.clampCacheMb(
                 prefs[KEY_MAX_CACHE_SIZE_MB] ?: CacheConfig.DEFAULT_CACHE_MB
-            )
+            ),
+            wifiPreloadEnabled = prefs[KEY_WIFI_PRELOAD_ENABLED] ?: true
         )
     }
 
@@ -64,6 +66,12 @@ class SettingsRepository(
         }
     }
 
+    suspend fun saveWifiPreloadEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_WIFI_PRELOAD_ENABLED] = enabled
+        }
+    }
+
     suspend fun saveLastFilePath(filePath: String) {
         dataStore.edit { prefs ->
             prefs[KEY_LAST_FILE_PATH] = filePath.trim()
@@ -76,5 +84,6 @@ class SettingsRepository(
         val KEY_ENCRYPTED_PASSWORD = stringPreferencesKey("webdav_encrypted_password")
         val KEY_LAST_FILE_PATH = stringPreferencesKey("last_file_path")
         val KEY_MAX_CACHE_SIZE_MB = intPreferencesKey("max_cache_size_mb")
+        val KEY_WIFI_PRELOAD_ENABLED = booleanPreferencesKey("wifi_preload_enabled")
     }
 }

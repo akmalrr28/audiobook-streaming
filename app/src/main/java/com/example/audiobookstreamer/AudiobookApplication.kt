@@ -10,6 +10,7 @@ import com.example.audiobookstreamer.data.webdav.WebDavClient
 import com.example.audiobookstreamer.player.MediaCacheManager
 import com.example.audiobookstreamer.player.PlaybackStateStore
 import com.example.audiobookstreamer.player.PlaybackStatus
+import com.example.audiobookstreamer.player.WifiPreloadScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,6 +57,7 @@ class AudiobookApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        var lastPreloadActive: Boolean? = null
         appScope.launch {
             settingsRepository.settingsFlow.collect { settings ->
                 latestSettings = settings
@@ -65,6 +67,15 @@ class AudiobookApplication : Application() {
                     status == PlaybackStatus.READY ||
                     status == PlaybackStatus.RECONNECTING
                 mediaCacheManager.reconfigureIfIdle(settings.maxCacheSizeMb, isPlayerActive)
+
+                val shouldPreload = settings.wifiPreloadEnabled && settings.hasCredentials
+                if (shouldPreload != lastPreloadActive) {
+                    lastPreloadActive = shouldPreload
+                    WifiPreloadScheduler.syncSchedule(applicationContext, shouldPreload)
+                    if (shouldPreload) {
+                        WifiPreloadScheduler.enqueueImmediateIfEnabled(applicationContext, true)
+                    }
+                }
             }
         }
     }

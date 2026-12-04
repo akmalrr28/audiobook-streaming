@@ -208,6 +208,7 @@ fun AppShell(
                                 onSaveClick = settingsViewModel::saveSettings,
                                 onMaxCacheSizeChange = settingsViewModel::onMaxCacheSizeChange,
                                 onMaxCacheSizeCommitted = settingsViewModel::persistMaxCacheSize,
+                                onWifiPreloadChange = settingsViewModel::onWifiPreloadChange,
                                 onClearCacheClick = {
                                     settingsViewModel.clearCache {
                                         playerViewModel.clearPlaybackCache()
