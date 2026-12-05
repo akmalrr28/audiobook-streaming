@@ -315,8 +315,8 @@ class LazyMp4SampleIndex(
     }
 
     companion object {
-        const val DEFAULT_STSZ_PAGE_SAMPLES = 16_384 // 16,384 * 4 bytes = 64 KB per page
-        const val DEFAULT_MAX_STSZ_PAGES = 16 // Max 1 MB RAM
+        const val DEFAULT_STSZ_PAGE_SAMPLES = 65_536 // 65,536 * 4 bytes = 256 KB (~1.7h audio per fetch)
+        const val DEFAULT_MAX_STSZ_PAGES = 8 // Max 2 MB RAM
         private const val STCO_PAGE_ENTRIES = 8_192 // 32 KB (stco) or 64 KB (co64)
     }
 }

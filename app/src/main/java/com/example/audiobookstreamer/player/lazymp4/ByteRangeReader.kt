@@ -163,7 +163,7 @@ class PagedByteRangeReader(
     }
 
     companion object {
-        const val DEFAULT_PAGE_SIZE_BYTES = 64 * 1024
+        const val DEFAULT_PAGE_SIZE_BYTES = 128 * 1024
         const val DEFAULT_MAX_CACHED_PAGES = 16
     }
 }

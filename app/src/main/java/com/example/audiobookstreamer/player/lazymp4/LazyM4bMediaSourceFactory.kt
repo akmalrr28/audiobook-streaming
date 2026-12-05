@@ -23,6 +23,7 @@ class LazyM4bMediaSourceFactory(
     private var loadErrorHandlingPolicy: LoadErrorHandlingPolicy,
     private val shouldLoadChapters: (bookId: String) -> Boolean,
     private val onChaptersLoaded: (bookId: String, chapters: List<BookChapter>) -> Unit,
+    private val headerCache: LazyMp4HeaderCache? = null,
     private val onBackgroundMetadataHook: ((bookId: String, header: LazyMp4Header, reader: ByteRangeReader) -> Unit)? = null
 ) : MediaSource.Factory {
 
@@ -62,6 +63,7 @@ class LazyM4bMediaSourceFactory(
             loadErrorHandlingPolicy = loadErrorHandlingPolicy,
             shouldLoadChapters = shouldLoadChapters,
             onChaptersLoaded = onChaptersLoaded,
+            headerCache = headerCache,
             onBackgroundMetadataHook = onBackgroundMetadataHook
         )
     }

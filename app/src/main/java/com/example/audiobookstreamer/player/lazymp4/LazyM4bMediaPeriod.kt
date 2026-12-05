@@ -523,8 +523,8 @@ internal class LazyM4bMediaPeriod(
     companion object {
         private const val TAG = "LazyM4bPeriod"
         private const val FIRST_CHUNK_BYTES = 512 * 1024 // 512 KB (~1 min audio) for fast startup & seek
-        private const val STEADY_CHUNK_BYTES = 1024 * 1024 // 1 MB (~2.2 min audio) keeps HTTP/1.1 sockets warm
-        private const val MIN_RUN_BEFORE_PAGE_BOUNDARY = 128 * 1024L
+        private const val STEADY_CHUNK_BYTES = 3 * 1024 * 1024 // 3 MB (~6.5 min audio) maximizes TCP throughput & cuts TTFB overhead
+        private const val MIN_RUN_BEFORE_PAGE_BOUNDARY = 512 * 1024L
         private const val MAX_INTRA_RUN_GAP_BYTES = 4 * 1024L
 
         internal fun buildAudioFormat(audio: AudioTrackMeta): Format {

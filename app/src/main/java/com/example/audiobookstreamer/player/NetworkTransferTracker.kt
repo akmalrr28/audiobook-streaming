@@ -27,6 +27,7 @@ class NetworkTransferTracker(
     private val totalBytes = AtomicLong(0L)
     private var windowStartMs = 0L
     private var windowBytes = 0L
+    private var lastByteMs = 0L
     private var lastEmitMs = 0L
     private var lastSpeedBytesPerSec = 0L
 
@@ -35,6 +36,7 @@ class NetworkTransferTracker(
         synchronized(this) {
             windowStartMs = 0L
             windowBytes = 0L
+            lastByteMs = 0L
             lastEmitMs = 0L
             lastSpeedBytesPerSec = 0L
         }
@@ -66,8 +68,12 @@ class NetworkTransferTracker(
     internal fun recordTransferStart() {
         val now = clockMs()
         synchronized(this) {
-            if (windowStartMs == 0L) {
-                windowStartMs = now
+            // Reset the sampling window on each new network transfer so multi-second server TTFB
+            // gaps between bounded Range requests don't artificially drag down active throughput.
+            windowStartMs = now
+            windowBytes = 0L
+            lastByteMs = now
+            if (lastEmitMs == 0L) {
                 lastEmitMs = now
             }
         }
@@ -80,9 +86,11 @@ class NetworkTransferTracker(
         var emitStats: TransferStats? = null
 
         synchronized(this) {
-            if (windowStartMs == 0L) {
+            if (windowStartMs == 0L || (lastByteMs > 0L && now - lastByteMs > IDLE_GAP_RESET_MS)) {
                 windowStartMs = now
+                windowBytes = 0L
             }
+            lastByteMs = now
             windowBytes += bytesTransferred
             val windowElapsed = now - windowStartMs
             val sinceEmit = now - lastEmitMs
@@ -107,12 +115,20 @@ class NetworkTransferTracker(
 
     internal fun recordTransferEnd() {
         val total = totalBytes.get()
-        val speed = synchronized(this) { lastSpeedBytesPerSec }
+        val now = clockMs()
+        val speed = synchronized(this) {
+            val elapsed = now - windowStartMs
+            if (windowBytes > 0L && elapsed >= 50L) {
+                lastSpeedBytesPerSec = (windowBytes * 1000L) / elapsed
+            }
+            lastSpeedBytesPerSec
+        }
         onStatsUpdated(TransferStats(speed, total))
     }
 
     private companion object {
         const val SAMPLE_WINDOW_MS = 1_000L
         const val EMIT_INTERVAL_MS = 400L
+        const val IDLE_GAP_RESET_MS = 1_500L
     }
 }

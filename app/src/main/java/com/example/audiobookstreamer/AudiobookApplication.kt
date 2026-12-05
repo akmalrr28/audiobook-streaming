@@ -13,6 +13,7 @@ import com.example.audiobookstreamer.player.MediaCacheManager
 import com.example.audiobookstreamer.player.PlaybackStateStore
 import com.example.audiobookstreamer.player.PlaybackStatus
 import com.example.audiobookstreamer.player.WifiPreloadScheduler
+import com.example.audiobookstreamer.player.lazymp4.LazyMp4HeaderCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -70,6 +71,10 @@ class AudiobookApplication : Application() {
 
     val mediaCacheManager by lazy {
         MediaCacheManager(applicationContext)
+    }
+
+    val mp4HeaderCache by lazy {
+        LazyMp4HeaderCache(applicationContext)
     }
 
     @Volatile

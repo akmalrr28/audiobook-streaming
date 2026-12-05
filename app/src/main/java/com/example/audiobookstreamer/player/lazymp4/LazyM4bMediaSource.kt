@@ -42,6 +42,7 @@ class LazyM4bMediaSource(
     private val loadErrorHandlingPolicy: LoadErrorHandlingPolicy,
     private val shouldLoadChapters: (bookId: String) -> Boolean,
     private val onChaptersLoaded: (bookId: String, chapters: List<BookChapter>) -> Unit,
+    private val headerCache: LazyMp4HeaderCache? = null,
     private val onBackgroundMetadataHook: ((bookId: String, header: LazyMp4Header, reader: ByteRangeReader) -> Unit)? = null
 ) : CompositeMediaSource<Int>() {
 
@@ -76,6 +77,18 @@ class LazyM4bMediaSource(
         val rawReader = DataSourceByteRangeReader(dataSourceFactory, uri)
         val reader = PagedByteRangeReader(rawReader)
         pagedReader = reader
+
+        // Instant zero-RTT path when this book's MP4 header + stco index is already cached on disk.
+        val cachedHeader = headerCache?.get(bookId)
+        if (cachedHeader != null) {
+            onHeaderReady(
+                header = cachedHeader,
+                reader = reader,
+                loadDurationMs = 0L,
+                fromPersistentCache = true
+            )
+            return
+        }
 
         val loader = Loader("LazyM4bHeaderProbe")
         probeLoader = loader
@@ -157,24 +170,13 @@ class LazyM4bMediaSource(
                 return
             }
 
-            sampleIndex = LazyMp4SampleIndex(header = header, reader = reader)
-            needsBackgroundChapterLoad = shouldLoadChapters(bookId)
-            Log.i(
-                TAG,
-                "Lazy M4B ready in ${loadDurationMs}ms " +
-                    "(dur=${header.durationUs / 1_000_000L}s, samples=${header.audioTrack.sampleCount}, " +
-                    "chunks=${header.audioTrack.chunkCount}, moov=${header.moovBox.size}B)"
+            headerCache?.put(bookId, header)
+            onHeaderReady(
+                header = header,
+                reader = reader,
+                loadDurationMs = loadDurationMs,
+                fromPersistentCache = false
             )
-
-            val timeline = SinglePeriodTimeline(
-                /* durationUs= */ header.durationUs,
-                /* isSeekable= */ true,
-                /* isDynamic= */ false,
-                /* useLiveConfiguration= */ false,
-                /* manifest= */ null,
-                /* mediaItem= */ mediaItem
-            )
-            refreshSourceInfo(timeline)
         }
 
         override fun onLoadCanceled(
@@ -212,6 +214,33 @@ class LazyM4bMediaSource(
             }
             return Loader.createRetryAction(/* resetErrorCount= */ false, retryDelayMs)
         }
+    }
+
+    private fun onHeaderReady(
+        header: LazyMp4Header,
+        reader: PagedByteRangeReader,
+        loadDurationMs: Long,
+        fromPersistentCache: Boolean
+    ) {
+        sampleIndex = LazyMp4SampleIndex(header = header, reader = reader)
+        needsBackgroundChapterLoad = shouldLoadChapters(bookId)
+        val sourceLabel = if (fromPersistentCache) "disk-cache" else "remote"
+        Log.i(
+            TAG,
+            "Lazy M4B ready in ${loadDurationMs}ms [$sourceLabel] " +
+                "(dur=${header.durationUs / 1_000_000L}s, samples=${header.audioTrack.sampleCount}, " +
+                "chunks=${header.audioTrack.chunkCount}, moov=${header.moovBox.size}B)"
+        )
+
+        val timeline = SinglePeriodTimeline(
+            /* durationUs= */ header.durationUs,
+            /* isSeekable= */ true,
+            /* isDynamic= */ false,
+            /* useLiveConfiguration= */ false,
+            /* manifest= */ null,
+            /* mediaItem= */ mediaItem
+        )
+        refreshSourceInfo(timeline)
     }
 
     private fun activateFallback(reason: String) {

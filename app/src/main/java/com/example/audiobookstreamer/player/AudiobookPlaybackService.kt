@@ -109,7 +109,8 @@ class AudiobookPlaybackService : MediaSessionService() {
             chapterCacheRepository = app.chapterCacheRepository,
             mediaCacheManager = app.mediaCacheManager,
             stateStore = app.playbackStateStore,
-            bookCoverRepository = app.bookCoverRepository
+            bookCoverRepository = app.bookCoverRepository,
+            headerCache = app.mp4HeaderCache
         )
         sessionManager = manager
 

@@ -20,6 +20,7 @@ import com.example.audiobookstreamer.data.webdav.WebDavNetworkPool
 import com.example.audiobookstreamer.player.lazymp4.ByteRangeReader
 import com.example.audiobookstreamer.player.lazymp4.LazyM4bMediaSourceFactory
 import com.example.audiobookstreamer.player.lazymp4.LazyMp4Header
+import com.example.audiobookstreamer.player.lazymp4.LazyMp4HeaderCache
 
 /**
  * Builds ExoPlayer instances backed by [LazyM4bMediaSourceFactory] (cloud-only lazy MP4 reader
@@ -39,6 +40,7 @@ object StreamingPlayerFactory {
         onTransientLoadError: (attempt: Int, delayMs: Long) -> Unit,
         shouldLoadLazyChapters: (bookId: String) -> Boolean,
         onLazyChaptersLoaded: (bookId: String, chapters: List<BookChapter>) -> Unit,
+        headerCache: LazyMp4HeaderCache? = null,
         onLazyMetadataHook: ((bookId: String, header: LazyMp4Header, reader: ByteRangeReader) -> Unit)? = null
     ): ExoPlayer {
         val okHttpClient = WebDavNetworkPool.baseClient.newBuilder()
@@ -83,6 +85,7 @@ object StreamingPlayerFactory {
             loadErrorHandlingPolicy = loadErrorPolicy,
             shouldLoadChapters = shouldLoadLazyChapters,
             onChaptersLoaded = onLazyChaptersLoaded,
+            headerCache = headerCache,
             onBackgroundMetadataHook = onLazyMetadataHook
         )
 

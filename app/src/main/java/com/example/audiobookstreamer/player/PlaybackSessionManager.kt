@@ -21,6 +21,7 @@ import com.example.audiobookstreamer.data.progress.ChapterCacheRepository
 import com.example.audiobookstreamer.data.progress.ProgressRepository
 import com.example.audiobookstreamer.data.progress.ResumePositionCalculator
 import com.example.audiobookstreamer.data.webdav.WebDavUrlResolver
+import com.example.audiobookstreamer.player.lazymp4.LazyMp4HeaderCache
 import com.example.audiobookstreamer.ui.common.BookTitleFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,7 +50,8 @@ class PlaybackSessionManager(
     private val chapterCacheRepository: ChapterCacheRepository,
     private val mediaCacheManager: MediaCacheManager,
     private val stateStore: PlaybackStateStore,
-    private val bookCoverRepository: BookCoverRepository? = null
+    private val bookCoverRepository: BookCoverRepository? = null,
+    private val headerCache: LazyMp4HeaderCache? = null
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -118,6 +120,7 @@ class PlaybackSessionManager(
                 }
             }
         },
+        headerCache = headerCache,
         onLazyMetadataHook = bookCoverRepository?.let { repo ->
             { bookId, header, reader ->
                 if (!repo.hasCachedCover(bookId)) {
