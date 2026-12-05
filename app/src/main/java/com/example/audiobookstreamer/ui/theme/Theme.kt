@@ -1,14 +1,19 @@
 package com.example.audiobookstreamer.ui.theme
 
+import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 
 // Warm nocturnal slate & amber audiobook palette designed for comfortable low-glare reading/listening.
 private val DarkColorScheme = darkColorScheme(
@@ -75,19 +80,50 @@ private val LightColorScheme = lightColorScheme(
     outlineVariant = Color(0xFFD5CBBF)
 )
 
+/** Preview swatch colors (background, accent) for displaying each [AppTheme] in Settings. */
+fun AppTheme.swatchColors(): Pair<Color, Color> = when (this) {
+    AppTheme.MIDNIGHT_AMBER -> Color(0xFF141210) to Color(0xFFE8B165)
+    AppTheme.WARM_PAPER -> Color(0xFFFAF7F2) to Color(0xFF855214)
+    AppTheme.SYSTEM -> Color(0xFF2B2621) to Color(0xFFFAF7F2)
+}
+
 /** Exposes the active theme polarity for typography optical compensation helpers. */
 val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
-/** Material 3 theme wrapper with warm slate-and-amber palette and editorial bookish typography. */
+/** Material 3 theme wrapper supporting extensible named themes and editorial bookish typography. */
 @Composable
 fun AudiobookStreamerTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    appTheme: AppTheme = AppTheme.DEFAULT,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-    val typography = remember(darkTheme) { audiobookTypography(darkTheme) }
+    val systemDark = isSystemInDarkTheme()
+    val resolvedTheme = when (appTheme) {
+        AppTheme.SYSTEM -> if (systemDark) AppTheme.MIDNIGHT_AMBER else AppTheme.WARM_PAPER
+        else -> appTheme
+    }
+    val isDark = when (resolvedTheme) {
+        AppTheme.MIDNIGHT_AMBER -> true
+        AppTheme.WARM_PAPER -> false
+        AppTheme.SYSTEM -> systemDark
+    }
+    val colorScheme: ColorScheme = when (resolvedTheme) {
+        AppTheme.MIDNIGHT_AMBER -> DarkColorScheme
+        AppTheme.WARM_PAPER -> LightColorScheme
+        AppTheme.SYSTEM -> if (systemDark) DarkColorScheme else LightColorScheme
+    }
+    val typography = remember(isDark) { audiobookTypography(isDark) }
 
-    CompositionLocalProvider(LocalIsDarkTheme provides darkTheme) {
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = !isDark
+            insetsController.isAppearanceLightNavigationBars = !isDark
+        }
+    }
+
+    CompositionLocalProvider(LocalIsDarkTheme provides isDark) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = typography,

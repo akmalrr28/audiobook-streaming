@@ -357,6 +357,7 @@ fun AppShell(
                                 onMaxCacheSizeChange = settingsViewModel::onMaxCacheSizeChange,
                                 onMaxCacheSizeCommitted = settingsViewModel::persistMaxCacheSize,
                                 onWifiPreloadChange = settingsViewModel::onWifiPreloadChange,
+                                onAppThemeSelected = settingsViewModel::onAppThemeSelected,
                                 onPauseRewindChange = settingsViewModel::onPauseRewindChange,
                                 onPauseRewindCommitted = settingsViewModel::persistPauseRewind,
                                 onSkipBackChange = settingsViewModel::onSkipBackChange,

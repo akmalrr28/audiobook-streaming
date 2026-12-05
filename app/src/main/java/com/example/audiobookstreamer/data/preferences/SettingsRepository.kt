@@ -12,6 +12,7 @@ import com.example.audiobookstreamer.data.crypto.KeystoreCryptoManager
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.player.CacheConfig
 import com.example.audiobookstreamer.player.PlaybackRewindConfig
+import com.example.audiobookstreamer.ui.theme.AppTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -48,7 +49,8 @@ class SettingsRepository(
             ),
             skipForwardSeconds = PlaybackRewindConfig.clampSkipSec(
                 prefs[KEY_SKIP_FORWARD_SECONDS] ?: PlaybackRewindConfig.DEFAULT_SKIP_FORWARD_SEC
-            )
+            ),
+            appTheme = AppTheme.fromStorageId(prefs[KEY_APP_THEME])
         )
     }
 
@@ -106,6 +108,12 @@ class SettingsRepository(
         }
     }
 
+    suspend fun saveAppTheme(theme: AppTheme) {
+        dataStore.edit { prefs ->
+            prefs[KEY_APP_THEME] = theme.storageId
+        }
+    }
+
     private companion object {
         val KEY_BASE_URL = stringPreferencesKey("webdav_base_url")
         val KEY_USERNAME = stringPreferencesKey("webdav_username")
@@ -116,5 +124,6 @@ class SettingsRepository(
         val KEY_PAUSE_REWIND_SECONDS = intPreferencesKey("pause_rewind_seconds")
         val KEY_SKIP_BACK_SECONDS = intPreferencesKey("skip_back_seconds")
         val KEY_SKIP_FORWARD_SECONDS = intPreferencesKey("skip_forward_seconds")
+        val KEY_APP_THEME = stringPreferencesKey("app_theme")
     }
 }

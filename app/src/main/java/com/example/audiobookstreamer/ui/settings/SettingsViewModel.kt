@@ -9,6 +9,7 @@ import com.example.audiobookstreamer.data.webdav.WebDavClient
 import com.example.audiobookstreamer.player.CacheConfig
 import com.example.audiobookstreamer.player.MediaCacheManager
 import com.example.audiobookstreamer.player.PlaybackRewindConfig
+import com.example.audiobookstreamer.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +31,7 @@ data class SettingsFormState(
     val pauseRewindSeconds: Int = PlaybackRewindConfig.DEFAULT_PAUSE_REWIND_SEC,
     val skipBackSeconds: Int = PlaybackRewindConfig.DEFAULT_SKIP_BACK_SEC,
     val skipForwardSeconds: Int = PlaybackRewindConfig.DEFAULT_SKIP_FORWARD_SEC,
+    val appTheme: AppTheme = AppTheme.DEFAULT,
     val currentCacheBytes: Long = 0L,
     val isSaving: Boolean = false,
     val isTestingConnection: Boolean = false,
@@ -64,7 +66,8 @@ class SettingsViewModel(
                     wifiPreloadEnabled = saved.wifiPreloadEnabled,
                     pauseRewindSeconds = saved.pauseRewindSeconds,
                     skipBackSeconds = saved.skipBackSeconds,
-                    skipForwardSeconds = saved.skipForwardSeconds
+                    skipForwardSeconds = saved.skipForwardSeconds,
+                    appTheme = saved.appTheme
                 )
             }
         }
@@ -115,6 +118,13 @@ class SettingsViewModel(
         }
         viewModelScope.launch {
             settingsRepository.saveWifiPreloadEnabled(enabled)
+        }
+    }
+
+    fun onAppThemeSelected(theme: AppTheme) {
+        _formState.update { it.copy(appTheme = theme) }
+        viewModelScope.launch {
+            settingsRepository.saveAppTheme(theme)
         }
     }
 

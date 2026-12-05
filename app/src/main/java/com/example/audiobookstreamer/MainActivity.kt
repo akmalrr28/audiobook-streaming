@@ -9,7 +9,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audiobookstreamer.ui.library.LibraryViewModel
 import com.example.audiobookstreamer.ui.navigation.AppShell
 import com.example.audiobookstreamer.ui.player.PlayerViewModel
@@ -63,7 +65,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            AudiobookStreamerTheme {
+            val settingsForm by settingsViewModel.formState.collectAsStateWithLifecycle()
+            AudiobookStreamerTheme(appTheme = settingsForm.appTheme) {
                 AppShell(
                     libraryViewModel = libraryViewModel,
                     playerViewModel = playerViewModel,

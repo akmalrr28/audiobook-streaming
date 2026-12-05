@@ -2,10 +2,11 @@ package com.example.audiobookstreamer.data.model
 
 import com.example.audiobookstreamer.player.CacheConfig
 import com.example.audiobookstreamer.player.PlaybackRewindConfig
+import com.example.audiobookstreamer.ui.theme.AppTheme
 
 /**
  * WebDAV connection configuration, cache limit, playback rewind/skip intervals,
- * and last manually entered book path.
+ * appearance theme, and last manually entered book path.
  */
 data class WebDavSettings(
     val baseUrl: String = DEFAULT_KOOFR_WEBDAV_URL,
@@ -16,7 +17,8 @@ data class WebDavSettings(
     val wifiPreloadEnabled: Boolean = true,
     val pauseRewindSeconds: Int = PlaybackRewindConfig.DEFAULT_PAUSE_REWIND_SEC,
     val skipBackSeconds: Int = PlaybackRewindConfig.DEFAULT_SKIP_BACK_SEC,
-    val skipForwardSeconds: Int = PlaybackRewindConfig.DEFAULT_SKIP_FORWARD_SEC
+    val skipForwardSeconds: Int = PlaybackRewindConfig.DEFAULT_SKIP_FORWARD_SEC,
+    val appTheme: AppTheme = AppTheme.DEFAULT
 ) {
     val hasCredentials: Boolean
         get() = baseUrl.isNotBlank() && username.isNotBlank() && password.isNotBlank()
@@ -26,7 +28,7 @@ data class WebDavSettings(
         return "WebDavSettings(baseUrl='$baseUrl', username='$username', password=$redactedPassword, " +
             "lastFilePath='$lastFilePath', maxCacheSizeMb=$maxCacheSizeMb, wifiPreloadEnabled=$wifiPreloadEnabled, " +
             "pauseRewindSeconds=$pauseRewindSeconds, skipBackSeconds=$skipBackSeconds, " +
-            "skipForwardSeconds=$skipForwardSeconds)"
+            "skipForwardSeconds=$skipForwardSeconds, appTheme=${appTheme.storageId})"
     }
 
     companion object {
