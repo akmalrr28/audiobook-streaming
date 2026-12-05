@@ -354,8 +354,11 @@ class PlaybackSessionManager(
             }
             persistedChaptersSignature = cachedChapters
 
+            val configuredRewindMs =
+                PlaybackRewindConfig.clampPauseRewindSec(settings.pauseRewindSeconds) * 1_000L
             val resumeMs = ResumePositionCalculator.computeResumePositionMs(
                 savedPositionMs = savedProgress?.positionMs ?: 0L,
+                rewindMs = configuredRewindMs,
                 durationMs = savedProgress?.durationMs?.takeIf { it > 0L }
             )
             lastKnownPositionMs = resumeMs

@@ -31,6 +31,56 @@ object AppIcons {
         }
     }
 
+    /** Solid filled editorial stacked-books icon for the active Library tab. */
+    val LibraryFilled: ImageVector by lazy {
+        icon("LibraryFilled") {
+            path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+                moveTo(4f, 6f); verticalLineTo(20f); horizontalLineTo(18f); verticalLineTo(22f)
+                horizontalLineTo(4f); curveTo(2.9f, 22f, 2f, 21.1f, 2f, 20f); verticalLineTo(6f); close()
+                moveTo(20f, 2f); horizontalLineTo(8f); curveTo(6.9f, 2f, 6f, 2.9f, 6f, 4f)
+                verticalLineTo(16f); curveTo(6f, 17.1f, 6.9f, 18f, 8f, 18f); horizontalLineTo(20f)
+                curveTo(21.1f, 18f, 22f, 17.1f, 22f, 16f); verticalLineTo(4f)
+                curveTo(22f, 2.9f, 21.1f, 2f, 20f, 2f); close()
+                moveTo(10.5f, 7.2f); horizontalLineTo(17.5f); verticalLineTo(9f); horizontalLineTo(10.5f); close()
+                moveTo(10.5f, 11f); horizontalLineTo(15.2f); verticalLineTo(12.8f); horizontalLineTo(10.5f); close()
+            }
+        }
+    }
+
+    /** Clean outlined gear icon for the inactive Settings tab. */
+    val SettingsOutlined: ImageVector by lazy {
+        icon("SettingsOutlined") {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.75f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 8.75f)
+                curveTo(13.79f, 8.75f, 15.25f, 10.21f, 15.25f, 12f)
+                curveTo(15.25f, 13.79f, 13.79f, 15.25f, 12f, 15.25f)
+                curveTo(10.21f, 15.25f, 8.75f, 13.79f, 8.75f, 12f)
+                curveTo(8.75f, 10.21f, 10.21f, 8.75f, 12f, 8.75f); close()
+                moveTo(19.14f, 12.94f)
+                curveTo(19.18f, 12.64f, 19.2f, 12.33f, 19.2f, 12f)
+                curveTo(19.2f, 11.68f, 19.18f, 11.36f, 19.13f, 11.06f)
+                lineTo(21.16f, 9.48f); lineTo(19.36f, 5.55f); lineTo(16.38f, 6.29f)
+                curveTo(15.88f, 5.91f, 15.35f, 5.59f, 14.76f, 5.35f)
+                lineTo(14.15f, 2.75f); horizontalLineTo(9.85f); lineTo(9.25f, 5.35f)
+                curveTo(8.66f, 5.59f, 8.12f, 5.92f, 7.63f, 6.29f)
+                lineTo(4.65f, 5.55f); lineTo(2.85f, 9.48f); lineTo(4.89f, 11.06f)
+                curveTo(4.84f, 11.36f, 4.8f, 11.69f, 4.8f, 12f)
+                curveTo(4.8f, 12.31f, 4.82f, 12.64f, 4.87f, 12.94f)
+                lineTo(2.84f, 14.52f); lineTo(4.64f, 18.45f); lineTo(7.62f, 17.71f)
+                curveTo(8.12f, 18.09f, 8.65f, 18.41f, 9.24f, 18.65f)
+                lineTo(9.85f, 21.25f); horizontalLineTo(14.15f); lineTo(14.75f, 18.65f)
+                curveTo(15.34f, 18.41f, 15.88f, 18.09f, 16.37f, 17.71f)
+                lineTo(19.35f, 18.45f); lineTo(21.15f, 14.52f); close()
+            }
+        }
+    }
+
     val Headphones: ImageVector by lazy {
         icon("Headphones") {
             path(fill = SolidColor(Color.Black)) {

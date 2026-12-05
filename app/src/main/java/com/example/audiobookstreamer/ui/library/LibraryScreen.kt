@@ -73,6 +73,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.data.db.BookProgressEntity
 import com.example.audiobookstreamer.data.library.BookCollection
@@ -106,6 +107,7 @@ fun LibraryScreen(
     onDeleteCollection: (Long) -> Unit,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
+    bottomContentPadding: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     var renamingCollection by remember { mutableStateOf<BookCollection?>(null) }
@@ -212,7 +214,7 @@ fun LibraryScreen(
             else -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+                    contentPadding = PaddingValues(bottom = bottomContentPadding)
                 ) {
                     // Smoothly collapse/expand non-selection header chrome so book rows glide
                     // into place instead of snapping upward under the user's finger on long-press.

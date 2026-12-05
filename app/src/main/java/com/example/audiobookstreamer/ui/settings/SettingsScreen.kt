@@ -54,6 +54,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.player.CacheConfig
 import com.example.audiobookstreamer.player.PlaybackRewindConfig
@@ -99,6 +100,7 @@ fun SettingsScreen(
     onSkipForwardChange: (Int) -> Unit = {},
     onSkipForwardCommitted: () -> Unit = {},
     onClearCacheClick: () -> Unit,
+    bottomContentPadding: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     BackHandler(enabled = activeSection != null) {
@@ -126,10 +128,12 @@ fun SettingsScreen(
         when (section) {
             null -> SettingsHub(
                 formState = formState,
+                bottomContentPadding = bottomContentPadding,
                 onSelectSection = onSelectSection
             )
             SettingsSection.WEBDAV -> WebDavSettingsPage(
                 formState = formState,
+                bottomContentPadding = bottomContentPadding,
                 onBaseUrlChange = onBaseUrlChange,
                 onUsernameChange = onUsernameChange,
                 onPasswordChange = onPasswordChange,
@@ -138,10 +142,12 @@ fun SettingsScreen(
             )
             SettingsSection.APPEARANCE -> AppearanceSettingsPage(
                 selectedTheme = formState.appTheme,
+                bottomContentPadding = bottomContentPadding,
                 onSelectTheme = onAppThemeSelected
             )
             SettingsSection.PLAYBACK -> PlaybackSettingsPage(
                 formState = formState,
+                bottomContentPadding = bottomContentPadding,
                 onPauseRewindChange = onPauseRewindChange,
                 onPauseRewindCommitted = onPauseRewindCommitted,
                 onSkipBackChange = onSkipBackChange,
@@ -151,6 +157,7 @@ fun SettingsScreen(
             )
             SettingsSection.STORAGE -> StorageSettingsPage(
                 formState = formState,
+                bottomContentPadding = bottomContentPadding,
                 onMaxCacheSizeChange = onMaxCacheSizeChange,
                 onMaxCacheSizeCommitted = onMaxCacheSizeCommitted,
                 onWifiPreloadChange = onWifiPreloadChange,
@@ -163,6 +170,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsHub(
     formState: SettingsFormState,
+    bottomContentPadding: Dp,
     onSelectSection: (SettingsSection) -> Unit
 ) {
     val hostSummary = remember(formState.baseUrl, formState.username, formState.password) {
@@ -197,7 +205,7 @@ private fun SettingsHub(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(vertical = 8.dp)
+            .padding(top = 8.dp, bottom = bottomContentPadding)
     ) {
         SettingsMenuRow(
             icon = AppIcons.Cloud,
@@ -323,6 +331,7 @@ private fun SettingsMenuRow(
 @Composable
 private fun WebDavSettingsPage(
     formState: SettingsFormState,
+    bottomContentPadding: Dp,
     onBaseUrlChange: (String) -> Unit,
     onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
@@ -336,7 +345,7 @@ private fun WebDavSettingsPage(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
@@ -470,13 +479,14 @@ private fun WebDavSettingsPage(
 @Composable
 private fun AppearanceSettingsPage(
     selectedTheme: AppTheme,
+    bottomContentPadding: Dp,
     onSelectTheme: (AppTheme) -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
@@ -549,6 +559,7 @@ private fun AppearanceSettingsPage(
 @Composable
 private fun PlaybackSettingsPage(
     formState: SettingsFormState,
+    bottomContentPadding: Dp,
     onPauseRewindChange: (Int) -> Unit,
     onPauseRewindCommitted: () -> Unit,
     onSkipBackChange: (Int) -> Unit,
@@ -560,11 +571,11 @@ private fun PlaybackSettingsPage(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         Text(
-            text = "Rewind slightly when pausing so resuming starts in context, and customize your quick skip buttons.",
+            text = "Rewind slightly when pausing or resuming a stopped session, and customize your quick skip buttons.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -626,6 +637,7 @@ private fun PlaybackSettingsPage(
 @Composable
 private fun StorageSettingsPage(
     formState: SettingsFormState,
+    bottomContentPadding: Dp,
     onMaxCacheSizeChange: (Int) -> Unit,
     onMaxCacheSizeCommitted: () -> Unit,
     onWifiPreloadChange: (Boolean) -> Unit,
@@ -642,7 +654,7 @@ private fun StorageSettingsPage(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         Text(

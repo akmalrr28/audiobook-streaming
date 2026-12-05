@@ -54,6 +54,7 @@ fun MiniPlayerBar(
     onOpenPlayer: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onStopPlayback: () -> Unit,
+    embeddedInDock: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (playerState.activeBookTitle.isBlank()) return
@@ -96,8 +97,12 @@ fun MiniPlayerBar(
         playerState.status == PlaybackStatus.ENDED
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 4.dp,
+        color = if (embeddedInDock) {
+            androidx.compose.ui.graphics.Color.Transparent
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        tonalElevation = if (embeddedInDock) 0.dp else 4.dp,
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {

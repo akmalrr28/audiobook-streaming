@@ -15,10 +15,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,9 +73,14 @@ private enum class AppTab(val label: String) {
     LIBRARY("Library"),
     SETTINGS("Settings");
 
-    fun icon(): ImageVector = when (this) {
-        LIBRARY -> AppIcons.Library
+    fun selectedIcon(): ImageVector = when (this) {
+        LIBRARY -> AppIcons.LibraryFilled
         SETTINGS -> AppIcons.Settings
+    }
+
+    fun unselectedIcon(): ImageVector = when (this) {
+        LIBRARY -> AppIcons.Library
+        SETTINGS -> AppIcons.SettingsOutlined
     }
 }
 
@@ -265,35 +276,28 @@ fun AppShell(
                             }
                         }
                     )
-                },
-                bottomBar = {
-                    if (!useRail) {
-                        Column {
-                            AnimatedVisibility(
-                                visible = showMiniPlayer,
-                                enter = slideInVertically(tween(220)) { it } + fadeIn(tween(180)),
-                                exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(150))
-                            ) {
-                                MiniPlayerBar(
-                                    playerState = playerState,
-                                    onOpenPlayer = { showNowPlaying = true },
-                                    onTogglePlayPause = {
-                                        onPlaybackInitiated()
-                                        playerViewModel.togglePlayPause()
-                                    },
-                                    onStopPlayback = {
-                                        playerViewModel.stopPlayback()
-                                    }
-                                )
-                            }
-                            NavigationBar {
+                }
+            ) { innerPadding ->
+                val floatingBottomPadding = when {
+                    useRail -> 24.dp
+                    showMiniPlayer -> 180.dp
+                    else -> 96.dp
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = innerPadding.calculateTopPadding())
+                ) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        if (useRail) {
+                            NavigationRail(modifier = Modifier.fillMaxHeight()) {
                                 AppTab.entries.forEach { tab ->
-                                    NavigationBarItem(
+                                    NavigationRailItem(
                                         selected = activeTab == tab,
                                         onClick = { activeTab = tab },
                                         icon = {
                                             Icon(
-                                                imageVector = tab.icon(),
+                                                imageVector = if (activeTab == tab) tab.selectedIcon() else tab.unselectedIcon(),
                                                 contentDescription = tab.label
                                             )
                                         },
@@ -302,99 +306,112 @@ fun AppShell(
                                 }
                             }
                         }
-                    }
-                }
-            ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    if (useRail) {
-                        NavigationRail(modifier = Modifier.fillMaxHeight()) {
-                            AppTab.entries.forEach { tab ->
-                                NavigationRailItem(
-                                    selected = activeTab == tab,
-                                    onClick = { activeTab = tab },
-                                    icon = {
-                                        Icon(
-                                            imageVector = tab.icon(),
-                                            contentDescription = tab.label
-                                        )
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        ) {
+                            val contentModifier = Modifier.weight(1f)
+                            when (activeTab) {
+                                AppTab.LIBRARY -> LibraryScreen(
+                                    uiState = libraryState,
+                                    onOpenBook = { book ->
+                                        onPlaybackInitiated()
+                                        playerViewModel.openBook(book)
                                     },
-                                    label = { Text(tab.label) }
+                                    onResumeLastPlayed = { book ->
+                                        onPlaybackInitiated()
+                                        playerViewModel.resumeBook(book)
+                                    },
+                                    onSelectCollection = libraryViewModel::selectCollection,
+                                    onStartCreateCollection = libraryViewModel::startCreateCollectionSelection,
+                                    onStartEditCollection = libraryViewModel::startEditCollectionSelection,
+                                    onLongPressBook = libraryViewModel::startAddSelectionWithBook,
+                                    onToggleBookSelection = libraryViewModel::toggleBookSelection,
+                                    onExitSelectionMode = libraryViewModel::exitSelectionMode,
+                                    onRenameCollection = libraryViewModel::renameCollection,
+                                    onDeleteCollection = libraryViewModel::deleteCollection,
+                                    onRefresh = libraryViewModel::refresh,
+                                    onOpenSettings = {
+                                        activeTab = AppTab.SETTINGS
+                                        activeSettingsSection = SettingsSection.WEBDAV
+                                    },
+                                    bottomContentPadding = floatingBottomPadding,
+                                    modifier = contentModifier
                                 )
+
+                                AppTab.SETTINGS -> SettingsScreen(
+                                    formState = settingsForm,
+                                    activeSection = activeSettingsSection,
+                                    onSelectSection = { activeSettingsSection = it },
+                                    onBaseUrlChange = settingsViewModel::onBaseUrlChange,
+                                    onUsernameChange = settingsViewModel::onUsernameChange,
+                                    onPasswordChange = settingsViewModel::onPasswordChange,
+                                    onTestConnectionClick = settingsViewModel::testConnection,
+                                    onSaveClick = settingsViewModel::saveSettings,
+                                    onMaxCacheSizeChange = settingsViewModel::onMaxCacheSizeChange,
+                                    onMaxCacheSizeCommitted = settingsViewModel::persistMaxCacheSize,
+                                    onWifiPreloadChange = settingsViewModel::onWifiPreloadChange,
+                                    onAppThemeSelected = settingsViewModel::onAppThemeSelected,
+                                    onPauseRewindChange = settingsViewModel::onPauseRewindChange,
+                                    onPauseRewindCommitted = settingsViewModel::persistPauseRewind,
+                                    onSkipBackChange = settingsViewModel::onSkipBackChange,
+                                    onSkipBackCommitted = settingsViewModel::persistSkipBack,
+                                    onSkipForwardChange = settingsViewModel::onSkipForwardChange,
+                                    onSkipForwardCommitted = settingsViewModel::persistSkipForward,
+                                    onClearCacheClick = {
+                                        settingsViewModel.clearCache {
+                                            playerViewModel.clearPlaybackCache()
+                                        }
+                                    },
+                                    bottomContentPadding = floatingBottomPadding,
+                                    modifier = contentModifier
+                                )
+                            }
+
+                            if (useRail) {
+                                AnimatedVisibility(
+                                    visible = showMiniPlayer,
+                                    enter = slideInVertically(tween(220)) { it } + fadeIn(tween(180)),
+                                    exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(150))
+                                ) {
+                                    MiniPlayerBar(
+                                        playerState = playerState,
+                                        onOpenPlayer = { showNowPlaying = true },
+                                        onTogglePlayPause = {
+                                            onPlaybackInitiated()
+                                            playerViewModel.togglePlayPause()
+                                        },
+                                        onStopPlayback = {
+                                            playerViewModel.stopPlayback()
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
 
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    ) {
-                        val contentModifier = Modifier.weight(1f)
-                        when (activeTab) {
-                            AppTab.LIBRARY -> LibraryScreen(
-                                uiState = libraryState,
-                                onOpenBook = { book ->
-                                    onPlaybackInitiated()
-                                    playerViewModel.openBook(book)
-                                },
-                                onResumeLastPlayed = { book ->
-                                    onPlaybackInitiated()
-                                    playerViewModel.resumeBook(book)
-                                },
-                                onSelectCollection = libraryViewModel::selectCollection,
-                                onStartCreateCollection = libraryViewModel::startCreateCollectionSelection,
-                                onStartEditCollection = libraryViewModel::startEditCollectionSelection,
-                                onLongPressBook = libraryViewModel::startAddSelectionWithBook,
-                                onToggleBookSelection = libraryViewModel::toggleBookSelection,
-                                onExitSelectionMode = libraryViewModel::exitSelectionMode,
-                                onRenameCollection = libraryViewModel::renameCollection,
-                                onDeleteCollection = libraryViewModel::deleteCollection,
-                                onRefresh = libraryViewModel::refresh,
-                                onOpenSettings = {
-                                    activeTab = AppTab.SETTINGS
-                                    activeSettingsSection = SettingsSection.WEBDAV
-                                },
-                                modifier = contentModifier
-                            )
-
-                            AppTab.SETTINGS -> SettingsScreen(
-                                formState = settingsForm,
-                                activeSection = activeSettingsSection,
-                                onSelectSection = { activeSettingsSection = it },
-                                onBaseUrlChange = settingsViewModel::onBaseUrlChange,
-                                onUsernameChange = settingsViewModel::onUsernameChange,
-                                onPasswordChange = settingsViewModel::onPasswordChange,
-                                onTestConnectionClick = settingsViewModel::testConnection,
-                                onSaveClick = settingsViewModel::saveSettings,
-                                onMaxCacheSizeChange = settingsViewModel::onMaxCacheSizeChange,
-                                onMaxCacheSizeCommitted = settingsViewModel::persistMaxCacheSize,
-                                onWifiPreloadChange = settingsViewModel::onWifiPreloadChange,
-                                onAppThemeSelected = settingsViewModel::onAppThemeSelected,
-                                onPauseRewindChange = settingsViewModel::onPauseRewindChange,
-                                onPauseRewindCommitted = settingsViewModel::persistPauseRewind,
-                                onSkipBackChange = settingsViewModel::onSkipBackChange,
-                                onSkipBackCommitted = settingsViewModel::persistSkipBack,
-                                onSkipForwardChange = settingsViewModel::onSkipForwardChange,
-                                onSkipForwardCommitted = settingsViewModel::persistSkipForward,
-                                onClearCacheClick = {
-                                    settingsViewModel.clearCache {
-                                        playerViewModel.clearPlaybackCache()
-                                    }
-                                },
-                                modifier = contentModifier
-                            )
+                    // Unified morphing floating island: seamlessly expands to embed Mini-Player
+                    if (!useRail) {
+                        val navDestinations = remember {
+                            AppTab.entries.map { tab ->
+                                BottomNavDestination(
+                                    id = tab.name,
+                                    label = tab.label,
+                                    selectedIcon = tab.selectedIcon(),
+                                    unselectedIcon = tab.unselectedIcon()
+                                )
+                            }
                         }
-
-                        if (useRail) {
-                            AnimatedVisibility(
-                                visible = showMiniPlayer,
-                                enter = slideInVertically(tween(220)) { it } + fadeIn(tween(180)),
-                                exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(150))
-                            ) {
+                        AudiobookBottomBar(
+                            destinations = navDestinations,
+                            selectedIndex = AppTab.entries.indexOf(activeTab),
+                            onSelectIndex = { idx ->
+                                activeTab = AppTab.entries[idx]
+                            },
+                            showMiniPlayer = showMiniPlayer,
+                            miniPlayerContent = {
                                 MiniPlayerBar(
                                     playerState = playerState,
                                     onOpenPlayer = { showNowPlaying = true },
@@ -404,10 +421,12 @@ fun AppShell(
                                     },
                                     onStopPlayback = {
                                         playerViewModel.stopPlayback()
-                                    }
+                                    },
+                                    embeddedInDock = true
                                 )
-                            }
-                        }
+                            },
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
                     }
                 }
             }
