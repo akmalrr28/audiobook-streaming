@@ -86,6 +86,7 @@ import com.example.audiobookstreamer.ui.common.BookCoverThumbnail
 import com.example.audiobookstreamer.ui.common.BookTitleFormatter
 import com.example.audiobookstreamer.ui.common.FileSizeFormatter
 import com.example.audiobookstreamer.ui.common.TimeFormatter
+import com.example.audiobookstreamer.ui.theme.EditorialSerifFontFamily
 import com.example.audiobookstreamer.ui.theme.LocalIsDarkTheme
 import com.example.audiobookstreamer.ui.theme.editorialBookTitleStyle
 import com.example.audiobookstreamer.ui.theme.tabular
@@ -364,13 +365,6 @@ fun LibraryScreen(
                                         }
                                     }
                                 )
-                                if (index < visibleBooks.lastIndex) {
-                                    HorizontalDivider(
-                                        thickness = 0.5.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                        modifier = Modifier.padding(start = 86.dp, end = 16.dp)
-                                    )
-                                }
                             }
                         }
                     }
@@ -562,26 +556,29 @@ private fun AudiobookRow(
         targetValue = if (isSelectionMode && isSelected) {
             MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
         } else {
-            MaterialTheme.colorScheme.surface
+            Color.Transparent
         },
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "rowSelectionBackground"
     )
+    val percentInt = progressFraction?.let { (it * 100).toInt().coerceIn(0, 100) }
+    val isDark = LocalIsDarkTheme.current
 
-    // Constant horizontal geometry (start=16dp, 56dp cover slot, 14dp gap) prevents any
-    // text/progress horizontal jump when morphing into or out of selection mode.
+    // Constant horizontal geometry (68dp cover slot, 16dp gap) prevents any text/progress
+    // horizontal jump when morphing into or out of selection mode.
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(16.dp))
             .background(rowBackground)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .heightIn(min = 80.dp)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 10.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         SelectionCoverBadge(
             coverPath = coverPath,
@@ -592,36 +589,54 @@ private fun AudiobookRow(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = displayTitle,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = EditorialSerifFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.5.sp,
+                    lineHeight = 23.sp,
+                    letterSpacing = if (isDark) (-0.05).sp else (-0.15).sp
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
 
             val metaParts = buildList {
+                if (progress != null && progress.positionMs > 0L) {
+                    add(TimeFormatter.formatMs(progress.positionMs))
+                }
                 val sizeLabel = FileSizeFormatter.format(item.sizeBytes)
                 if (sizeLabel.isNotEmpty()) add(sizeLabel)
-                if (progress != null && progress.positionMs > 0L) {
-                    val posText = TimeFormatter.formatMs(progress.positionMs)
-                    if (progressFraction != null) {
-                        add("$posText (${(progressFraction * 100).toInt()}%)")
-                    } else {
-                        add(posText)
+            }
+            if (metaParts.isNotEmpty() || percentInt != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = metaParts.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (percentInt != null) {
+                        Text(
+                            text = "$percentInt%",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ).tabular(),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
                     }
                 }
-            }
-            if (metaParts.isNotEmpty()) {
-                Text(
-                    text = metaParts.joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall.tabular(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
 
             if (progressFraction != null) {
@@ -633,8 +648,7 @@ private fun AudiobookRow(
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 2.dp)
-                        .height(3.dp)
+                        .height(3.5.dp)
                         .clip(RoundedCornerShape(2.dp))
                 )
             }
@@ -643,8 +657,8 @@ private fun AudiobookRow(
 }
 
 /**
- * Bold 56dp audiobook cover art that stays recognizable in multi-select mode while smoothly
- * morphing its border, scrim, and centered selection ring/checkmark in place.
+ * Tactile 68dp borderless audiobook cover art with soft elevation that morphs smoothly
+ * in place during multi-select mode.
  */
 @Composable
 private fun SelectionCoverBadge(
@@ -661,25 +675,11 @@ private fun SelectionCoverBadge(
         ),
         label = "coverSelectionScale"
     )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isSelectionMode && isSelected) 2.dp else 0.5.dp,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "coverBorderWidth"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isSelectionMode && isSelected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-        },
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "coverBorderColor"
-    )
     val scrimColor by animateColorAsState(
         targetValue = when {
             !isSelectionMode -> Color.Transparent
             isSelected -> Color.Black.copy(alpha = 0.34f)
-            else -> Color.Black.copy(alpha = 0.22f)
+            else -> Color.Black.copy(alpha = 0.20f)
         },
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "coverSelectionScrim"
@@ -687,7 +687,7 @@ private fun SelectionCoverBadge(
 
     Box(
         modifier = Modifier
-            .size(56.dp)
+            .size(68.dp)
             .graphicsLayer {
                 scaleX = coverScale
                 scaleY = coverScale
@@ -697,16 +697,16 @@ private fun SelectionCoverBadge(
         BookCoverThumbnail(
             coverPath = coverPath,
             contentDescription = title,
-            size = 56.dp,
-            cornerRadius = 10.dp,
-            border = BorderStroke(borderWidth, borderColor),
-            shadowElevation = if (isSelectionMode && isSelected) 2.dp else 1.dp
+            size = 68.dp,
+            cornerRadius = 12.dp,
+            fallbackIconSize = 26.dp,
+            shadowElevation = if (isSelectionMode && isSelected) 2.dp else 5.dp
         )
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(scrimColor),
             contentAlignment = Alignment.Center
         ) {
