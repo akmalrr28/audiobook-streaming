@@ -18,9 +18,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -580,15 +583,19 @@ private fun PlaybackSettingsPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        SliderSettingBlock(
+        IntervalStepperSetting(
             label = "Rewind on pause",
-            valueLabel = PlaybackRewindConfig.formatPauseRewindLabel(formState.pauseRewindSeconds),
-            helper = "0s turns auto-rewind off (max ${PlaybackRewindConfig.MAX_PAUSE_REWIND_SEC}s).",
-            value = formState.pauseRewindSeconds.toFloat(),
-            valueRange = PlaybackRewindConfig.MIN_PAUSE_REWIND_SEC.toFloat()..PlaybackRewindConfig.MAX_PAUSE_REWIND_SEC.toFloat(),
-            steps = PlaybackRewindConfig.MAX_PAUSE_REWIND_SEC - PlaybackRewindConfig.MIN_PAUSE_REWIND_SEC - 1,
-            onValueChange = { onPauseRewindChange(PlaybackRewindConfig.snapPauseRewindSec(it)) },
-            onValueChangeFinished = onPauseRewindCommitted
+            subtitle = "0s (Off) to ${PlaybackRewindConfig.MAX_PAUSE_REWIND_SEC}s",
+            value = formState.pauseRewindSeconds,
+            minValue = PlaybackRewindConfig.MIN_PAUSE_REWIND_SEC,
+            maxValue = PlaybackRewindConfig.MAX_PAUSE_REWIND_SEC,
+            step = 1,
+            presets = listOf(0, 2, 3, 5, 10),
+            formatValue = PlaybackRewindConfig::formatPauseRewindLabel,
+            onValueSelected = { sec ->
+                onPauseRewindChange(sec)
+                onPauseRewindCommitted()
+            }
         )
 
         HorizontalDivider(
@@ -596,15 +603,19 @@ private fun PlaybackSettingsPage(
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
         )
 
-        SliderSettingBlock(
+        IntervalStepperSetting(
             label = "Quick rewind",
-            valueLabel = PlaybackRewindConfig.formatSkipLabel(formState.skipBackSeconds),
-            helper = "Used by Now Playing and notification rewind (${PlaybackRewindConfig.MIN_SKIP_SEC}s–${PlaybackRewindConfig.MAX_SKIP_SEC}s).",
-            value = formState.skipBackSeconds.toFloat(),
-            valueRange = PlaybackRewindConfig.MIN_SKIP_SEC.toFloat()..PlaybackRewindConfig.MAX_SKIP_SEC.toFloat(),
-            steps = ((PlaybackRewindConfig.MAX_SKIP_SEC - PlaybackRewindConfig.MIN_SKIP_SEC) / PlaybackRewindConfig.SKIP_STEP_SEC) - 1,
-            onValueChange = { onSkipBackChange(PlaybackRewindConfig.snapSkipSec(it)) },
-            onValueChangeFinished = onSkipBackCommitted
+            subtitle = "${PlaybackRewindConfig.MIN_SKIP_SEC}s to ${PlaybackRewindConfig.MAX_SKIP_SEC}s",
+            value = formState.skipBackSeconds,
+            minValue = PlaybackRewindConfig.MIN_SKIP_SEC,
+            maxValue = PlaybackRewindConfig.MAX_SKIP_SEC,
+            step = PlaybackRewindConfig.SKIP_STEP_SEC,
+            presets = listOf(10, 15, 30, 45, 60),
+            formatValue = PlaybackRewindConfig::formatSkipLabel,
+            onValueSelected = { sec ->
+                onSkipBackChange(sec)
+                onSkipBackCommitted()
+            }
         )
 
         HorizontalDivider(
@@ -612,15 +623,19 @@ private fun PlaybackSettingsPage(
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
         )
 
-        SliderSettingBlock(
+        IntervalStepperSetting(
             label = "Quick forward",
-            valueLabel = PlaybackRewindConfig.formatSkipLabel(formState.skipForwardSeconds),
-            helper = "Used by Now Playing and notification forward (${PlaybackRewindConfig.MIN_SKIP_SEC}s–${PlaybackRewindConfig.MAX_SKIP_SEC}s).",
-            value = formState.skipForwardSeconds.toFloat(),
-            valueRange = PlaybackRewindConfig.MIN_SKIP_SEC.toFloat()..PlaybackRewindConfig.MAX_SKIP_SEC.toFloat(),
-            steps = ((PlaybackRewindConfig.MAX_SKIP_SEC - PlaybackRewindConfig.MIN_SKIP_SEC) / PlaybackRewindConfig.SKIP_STEP_SEC) - 1,
-            onValueChange = { onSkipForwardChange(PlaybackRewindConfig.snapSkipSec(it)) },
-            onValueChangeFinished = onSkipForwardCommitted
+            subtitle = "${PlaybackRewindConfig.MIN_SKIP_SEC}s to ${PlaybackRewindConfig.MAX_SKIP_SEC}s",
+            value = formState.skipForwardSeconds,
+            minValue = PlaybackRewindConfig.MIN_SKIP_SEC,
+            maxValue = PlaybackRewindConfig.MAX_SKIP_SEC,
+            step = PlaybackRewindConfig.SKIP_STEP_SEC,
+            presets = listOf(10, 15, 30, 45, 60),
+            formatValue = PlaybackRewindConfig::formatSkipLabel,
+            onValueSelected = { sec ->
+                onSkipForwardChange(sec)
+                onSkipForwardCommitted()
+            }
         )
 
         val playbackMsg = formState.playbackFeedbackMessage
@@ -630,6 +645,146 @@ private fun PlaybackSettingsPage(
                 style = MaterialTheme.typography.bodySmall.tabular(),
                 color = MaterialTheme.colorScheme.primary
             )
+        }
+    }
+}
+
+@Composable
+private fun IntervalStepperSetting(
+    label: String,
+    subtitle: String,
+    value: Int,
+    minValue: Int,
+    maxValue: Int,
+    step: Int,
+    presets: List<Int>,
+    formatValue: (Int) -> String,
+    onValueSelected: (Int) -> Unit
+) {
+    val canDecrease = value > minValue
+    val canIncrease = value < maxValue
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Open borderless stepper: −  15s  +
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = canDecrease) {
+                            onValueSelected((value - step).coerceAtLeast(minValue))
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "−",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (canDecrease) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f)
+                        }
+                    )
+                }
+
+                Text(
+                    text = formatValue(value),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold
+                    ).tabular(),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = canIncrease) {
+                            onValueSelected((value + step).coerceAtMost(maxValue))
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "+",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (canIncrease) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f)
+                        }
+                    )
+                }
+            }
+        }
+
+        // Open preset row with editorial underline indicator for the active value
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            presets.forEach { preset ->
+                val isSelected = value == preset
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onValueSelected(preset) }
+                        .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = formatValue(preset),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                        ).tabular(),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(24.dp)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color.Transparent
+                                }
+                            )
+                    )
+                }
+            }
         }
     }
 }
