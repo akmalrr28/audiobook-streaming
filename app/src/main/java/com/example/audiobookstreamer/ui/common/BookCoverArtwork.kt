@@ -1,4 +1,4 @@
-package com.example.audiobookstreamer.ui.library
+package com.example.audiobookstreamer.ui.common
 
 import android.graphics.BitmapFactory
 import android.util.LruCache
@@ -28,13 +28,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.audiobookstreamer.ui.common.AppIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Bounded in-memory LRU cache of decoded thumbnail [ImageBitmap]s (max 32 covers) so scrolling
- * Library rows and switching tabs renders cached cover art immediately with zero disk jank.
+ * Bounded in-memory LRU cache of decoded thumbnail [ImageBitmap]s (max 32 covers) so Library,
+ * Mini-Player, and Now Playing render cached cover art immediately with zero disk jank.
  */
 private object CoverBitmapMemoryCache {
     private val cache = LruCache<String, ImageBitmap>(32)
@@ -47,7 +46,7 @@ private object CoverBitmapMemoryCache {
 }
 
 @Composable
-internal fun rememberCoverImageBitmap(coverPath: String?): ImageBitmap? {
+fun rememberCoverImageBitmap(coverPath: String?): ImageBitmap? {
     val cached = remember(coverPath) {
         coverPath?.let { CoverBitmapMemoryCache.get(it) }
     }
@@ -82,7 +81,7 @@ internal fun rememberCoverImageBitmap(coverPath: String?): ImageBitmap? {
  * fallback badge whenever an embedded `.m4b` cover is unavailable or still loading.
  */
 @Composable
-internal fun BookCoverThumbnail(
+fun BookCoverThumbnail(
     coverPath: String?,
     contentDescription: String?,
     size: Dp,

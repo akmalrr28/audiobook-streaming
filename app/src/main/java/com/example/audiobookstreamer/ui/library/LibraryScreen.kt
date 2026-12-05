@@ -78,6 +78,7 @@ import com.example.audiobookstreamer.data.library.BookCollection
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.progress.ResumePositionCalculator
 import com.example.audiobookstreamer.ui.common.AppIcons
+import com.example.audiobookstreamer.ui.common.BookCoverThumbnail
 import com.example.audiobookstreamer.ui.common.BookTitleFormatter
 import com.example.audiobookstreamer.ui.common.FileSizeFormatter
 import com.example.audiobookstreamer.ui.common.TimeFormatter

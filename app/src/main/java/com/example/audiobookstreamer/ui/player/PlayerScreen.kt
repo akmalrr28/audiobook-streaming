@@ -1,7 +1,9 @@
 package com.example.audiobookstreamer.ui.player
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -54,6 +56,7 @@ import com.example.audiobookstreamer.player.PlaybackStatus
 import com.example.audiobookstreamer.player.PlayerUiState
 import com.example.audiobookstreamer.player.SeekerWindow
 import com.example.audiobookstreamer.ui.common.AppIcons
+import com.example.audiobookstreamer.ui.common.BookCoverThumbnail
 import com.example.audiobookstreamer.ui.common.BookTitleFormatter
 import com.example.audiobookstreamer.ui.common.FileSizeFormatter
 import com.example.audiobookstreamer.ui.common.TimeFormatter
@@ -134,46 +137,55 @@ fun PlayerScreen(
         playerState.status == PlaybackStatus.BUFFERING ||
         playerState.status == PlaybackStatus.ENDED
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        // Top: Book identity, active chapter, and live status
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        // Scale hero cover art generously while preserving one-handed thumb controls without scrolling.
+        val heroCoverSize = when {
+            maxHeight >= 640.dp -> 232.dp
+            maxHeight >= 540.dp -> 196.dp
+            else -> 148.dp
+        }
+
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.size(96.dp)
+            // Top: Bold hero book cover, title, active chapter, and live status
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = AppIcons.Headphones,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(44.dp)
-                    )
-                }
-            }
+                Spacer(modifier = Modifier.height(4.dp))
 
-            Spacer(modifier = Modifier.height(4.dp))
+                BookCoverThumbnail(
+                    coverPath = playerState.activeCoverPath,
+                    contentDescription = cleanTitle,
+                    size = heroCoverSize,
+                    cornerRadius = 18.dp,
+                    fallbackContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    fallbackIconTint = MaterialTheme.colorScheme.primary,
+                    fallbackIconSize = 64.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    ),
+                    shadowElevation = 10.dp
+                )
 
-            Text(
-                text = cleanTitle,
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = cleanTitle,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
 
             val activeChapter = playerState.activeChapter
             when {
@@ -418,6 +430,7 @@ fun PlayerScreen(
                 }
             }
         }
+    }
     }
 
     if (showChapterSheet && playerState.chapters.isNotEmpty()) {

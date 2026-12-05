@@ -40,6 +40,7 @@ import com.example.audiobookstreamer.player.ChapterNavigator
 import com.example.audiobookstreamer.player.PlaybackStatus
 import com.example.audiobookstreamer.player.PlayerUiState
 import com.example.audiobookstreamer.ui.common.AppIcons
+import com.example.audiobookstreamer.ui.common.BookCoverThumbnail
 import com.example.audiobookstreamer.ui.common.BookTitleFormatter
 import kotlinx.coroutines.launch
 
@@ -146,6 +147,9 @@ fun MiniPlayerBar(
             if (window.durationMs > 0L) {
                 LinearProgressIndicator(
                     progress = { progressFraction },
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(2.dp)
@@ -176,20 +180,14 @@ fun MiniPlayerBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = AppIcons.Headphones,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                BookCoverThumbnail(
+                    coverPath = playerState.activeCoverPath,
+                    contentDescription = displayTitle,
+                    size = 44.dp,
+                    cornerRadius = 8.dp,
+                    fallbackIconSize = 20.dp,
+                    shadowElevation = 1.dp
+                )
 
                 Column(
                     modifier = Modifier.weight(1f),

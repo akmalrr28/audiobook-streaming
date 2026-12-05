@@ -243,6 +243,18 @@ class PlaybackSessionManager(
 
     init {
         exoPlayer.addListener(playerListener)
+        bookCoverRepository?.let { repo ->
+            scope.launch {
+                repo.coverPaths.collect { paths ->
+                    val bookId = activeBookId ?: return@collect
+                    val newPath = paths[bookId] ?: return@collect
+                    if (stateStore.current.activeCoverPath != newPath) {
+                        stateStore.update { it.copy(activeCoverPath = newPath) }
+                        sessionPlayer.refreshChapterControls()
+                    }
+                }
+            }
+        }
     }
 
     fun loadBook(
@@ -327,10 +339,15 @@ class PlaybackSessionManager(
             }
             lastNotifiedChapterIndex = initialChapterIdx
 
+            val initialCoverPath = bookCoverRepository?.getCachedCoverPath(bookId)
+            val initialArtworkBytes = bookCoverRepository?.readCachedCoverBytes(bookId)
+
             stateStore.set(
                 PlayerUiState(
                     status = PlaybackStatus.LOADING,
+                    activeBookId = bookId,
                     activeBookTitle = resolvedTitle,
+                    activeCoverPath = initialCoverPath,
                     playbackSpeed = restoredSpeed,
                     currentPositionMs = resumeMs,
                     durationMs = savedProgress?.durationMs?.coerceAtLeast(0L) ?: 0L,
@@ -344,15 +361,19 @@ class PlaybackSessionManager(
                 )
             )
 
+            val metadataBuilder = MediaMetadata.Builder()
+                .setTitle(BookTitleFormatter.format(resolvedTitle))
+                .setArtist(
+                    initialChapterIdx?.let { cachedChapters.getOrNull(it)?.title } ?: "Audiobook"
+                )
+            if (initialArtworkBytes != null) {
+                metadataBuilder.setArtworkData(initialArtworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            }
+
             val mediaItem = MediaItem.Builder()
                 .setMediaId(bookId)
                 .setUri(bookId)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(BookTitleFormatter.format(resolvedTitle))
-                        .setArtist("Audiobook")
-                        .build()
-                )
+                .setMediaMetadata(metadataBuilder.build())
                 .build()
 
             exoPlayer.playbackParameters = PlaybackParameters(restoredSpeed, PITCH_NORMAL)
@@ -623,10 +644,17 @@ class PlaybackSessionManager(
         val snapshot = stateStore.current
         if (snapshot.activeBookTitle.isBlank()) return null
         val chapterTitle = snapshot.activeChapter?.title
-        return MediaMetadata.Builder()
+        val builder = MediaMetadata.Builder()
             .setTitle(BookTitleFormatter.format(snapshot.activeBookTitle))
             .setArtist(chapterTitle ?: "Audiobook")
-            .build()
+        val bookId = activeBookId
+        if (bookId != null) {
+            val artworkBytes = bookCoverRepository?.readCachedCoverBytes(bookId)
+            if (artworkBytes != null) {
+                builder.setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            }
+        }
+        return builder.build()
     }
 
     private fun mapPlaybackError(error: PlaybackException): String {

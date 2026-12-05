@@ -70,9 +70,20 @@ class BookCoverRepository(
     }
 
     fun hasCachedCover(bookId: String): Boolean {
-        if (bookId.isBlank()) return false
+        return getCachedCoverPath(bookId) != null
+    }
+
+    fun getCachedCoverPath(bookId: String): String? {
+        if (bookId.isBlank()) return null
         val file = coverFileFor(bookId)
-        return file.isFile && file.length() > 0L
+        return if (file.isFile && file.length() > 0L) file.absolutePath else null
+    }
+
+    fun readCachedCoverBytes(bookId: String): ByteArray? {
+        if (bookId.isBlank()) return null
+        val file = coverFileFor(bookId)
+        if (!file.isFile || file.length() <= 0L) return null
+        return runCatching { file.readBytes() }.getOrNull()
     }
 
     fun clearMissingMarkers() {

@@ -93,6 +93,13 @@ class AudiobookPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val app = application as AudiobookApplication
+        setMediaNotificationProvider(
+            AudiobookNotificationProvider(
+                context = this,
+                bookCoverRepository = app.bookCoverRepository,
+                activeBookIdProvider = { app.playbackStateStore.current.activeBookId }
+            )
+        )
         val manager = PlaybackSessionManager(
             context = this,
             settingsRepository = app.settingsRepository,
