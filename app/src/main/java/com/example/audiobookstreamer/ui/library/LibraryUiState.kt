@@ -30,6 +30,7 @@ data class LibraryUiState(
     val editingCollectionId: Long? = null,
     val selectedBookIds: Set<String> = emptySet(),
     val lastPlayedBook: BookProgressEntity? = null,
+    val lastPlayedChapterLabel: String? = null,
     val progressByBookId: Map<String, BookProgressEntity> = emptyMap(),
     val coverPathsByBookId: Map<String, String> = emptyMap(),
     val isLoading: Boolean = false,

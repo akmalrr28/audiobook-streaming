@@ -7,10 +7,13 @@ import com.example.audiobookstreamer.data.library.BookCoverRepository
 import com.example.audiobookstreamer.data.library.LibraryCollectionRepository
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
+import com.example.audiobookstreamer.data.progress.ChapterCacheRepository
 import com.example.audiobookstreamer.data.progress.ProgressRepository
 import com.example.audiobookstreamer.data.webdav.WebDavClient
 import com.example.audiobookstreamer.data.webdav.WebDavException
 import com.example.audiobookstreamer.data.webdav.WebDavUrlResolver
+import com.example.audiobookstreamer.player.ChapterNavigator
+import com.example.audiobookstreamer.ui.common.ChapterLabelFormatter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,7 +31,8 @@ class LibraryViewModel(
     private val webDavClient: WebDavClient,
     private val progressRepository: ProgressRepository,
     private val collectionRepository: LibraryCollectionRepository,
-    private val coverRepository: BookCoverRepository
+    private val coverRepository: BookCoverRepository,
+    private val chapterCacheRepository: ChapterCacheRepository? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LibraryUiState())
@@ -44,6 +48,19 @@ class LibraryViewModel(
                 _uiState.update { it.copy(lastPlayedBook = lastPlayed) }
                 if (lastPlayed != null) {
                     coverRepository.loadCachedPaths(listOf(lastPlayed.bookId))
+                    val chapterLabel = resolveLastPlayedChapterLabel(
+                        bookId = lastPlayed.bookId,
+                        positionMs = lastPlayed.positionMs
+                    )
+                    _uiState.update { state ->
+                        if (state.lastPlayedBook?.bookId == lastPlayed.bookId) {
+                            state.copy(lastPlayedChapterLabel = chapterLabel)
+                        } else {
+                            state
+                        }
+                    }
+                } else {
+                    _uiState.update { it.copy(lastPlayedChapterLabel = null) }
                 }
             }
         }
@@ -312,12 +329,33 @@ class LibraryViewModel(
         }
     }
 
+    private suspend fun resolveLastPlayedChapterLabel(
+        bookId: String,
+        positionMs: Long
+    ): String? {
+        val chapters = chapterCacheRepository?.getChapters(bookId).orEmpty()
+        if (chapters.isEmpty()) return null
+        val idx = ChapterNavigator.findActiveChapterIndex(chapters, positionMs) ?: return null
+        val chapter = chapters.getOrNull(idx) ?: return null
+        val formatted = ChapterLabelFormatter.format(
+            chapterNumber = idx + 1,
+            totalChapters = chapters.size,
+            rawTitle = chapter.title
+        )
+        return if (formatted.distinctTitle != null) {
+            "${formatted.positionLabel} · ${formatted.distinctTitle}"
+        } else {
+            formatted.positionLabel
+        }
+    }
+
     class Factory(
         private val settingsRepository: SettingsRepository,
         private val webDavClient: WebDavClient,
         private val progressRepository: ProgressRepository,
         private val collectionRepository: LibraryCollectionRepository,
-        private val coverRepository: BookCoverRepository
+        private val coverRepository: BookCoverRepository,
+        private val chapterCacheRepository: ChapterCacheRepository? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -326,7 +364,8 @@ class LibraryViewModel(
                 webDavClient,
                 progressRepository,
                 collectionRepository,
-                coverRepository
+                coverRepository,
+                chapterCacheRepository
             ) as T
         }
     }

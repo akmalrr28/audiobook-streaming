@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -75,6 +76,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.audiobookstreamer.data.db.BookProgressEntity
 import com.example.audiobookstreamer.data.library.BookCollection
 import com.example.audiobookstreamer.data.model.WebDavItem
@@ -146,6 +148,7 @@ fun LibraryScreen(
                 if (lastPlayed != null) {
                     ResumeHeroCard(
                         book = lastPlayed,
+                        chapterLabel = uiState.lastPlayedChapterLabel,
                         coverPath = uiState.coverPathsByBookId[lastPlayed.bookId],
                         onResume = { onResumeLastPlayed(lastPlayed) },
                         modifier = Modifier
@@ -175,6 +178,7 @@ fun LibraryScreen(
                 if (lastPlayed != null) {
                     ResumeHeroCard(
                         book = lastPlayed,
+                        chapterLabel = uiState.lastPlayedChapterLabel,
                         coverPath = uiState.coverPathsByBookId[lastPlayed.bookId],
                         onResume = { onResumeLastPlayed(lastPlayed) },
                         modifier = Modifier
@@ -195,6 +199,7 @@ fun LibraryScreen(
                 if (lastPlayed != null) {
                     ResumeHeroCard(
                         book = lastPlayed,
+                        chapterLabel = uiState.lastPlayedChapterLabel,
                         coverPath = uiState.coverPathsByBookId[lastPlayed.bookId],
                         onResume = { onResumeLastPlayed(lastPlayed) },
                         modifier = Modifier
@@ -243,6 +248,7 @@ fun LibraryScreen(
                                     if (activeCollection == null && lastPlayed != null) {
                                         ResumeHeroCard(
                                             book = lastPlayed,
+                                            chapterLabel = uiState.lastPlayedChapterLabel,
                                             coverPath = uiState.coverPathsByBookId[lastPlayed.bookId],
                                             onResume = { onResumeLastPlayed(lastPlayed) },
                                             modifier = Modifier
@@ -754,29 +760,78 @@ private fun SelectionCoverBadge(
 @Composable
 private fun ResumeHeroCard(
     book: BookProgressEntity,
+    chapterLabel: String?,
     coverPath: String?,
     onResume: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val displayTitle = BookTitleFormatter.format(book.title)
     val fraction = ResumePositionCalculator.computeProgressFraction(book.positionMs, book.durationMs)
+    val percentInt = (fraction * 100).toInt().coerceIn(0, 100)
     val timeSummary = if (book.durationMs > 0L) {
         "${TimeFormatter.formatMs(book.positionMs)} / ${TimeFormatter.formatMs(book.durationMs)}"
     } else {
         TimeFormatter.formatMs(book.positionMs)
     }
 
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer
+    val cardShape = RoundedCornerShape(22.dp)
+    val gradientBrush = Brush.linearGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        )
+    )
+
+    Surface(
+        shape = cardShape,
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
         ),
-        modifier = modifier.clickable(onClick = onResume)
+        shadowElevation = 4.dp,
+        modifier = modifier
+            .clip(cardShape)
+            .clickable(onClick = onResume)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(gradientBrush)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Editorial eyebrow + tabular percentage badge
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "CONTINUE LISTENING",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        letterSpacing = 0.9.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                )
+                if (book.durationMs > 0L) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = "$percentInt%",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ).tabular(),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            // Hero cover + book title, active chapter, and elapsed time
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -785,21 +840,21 @@ private fun ResumeHeroCard(
                 BookCoverThumbnail(
                     coverPath = coverPath,
                     contentDescription = displayTitle,
-                    size = 84.dp,
-                    cornerRadius = 12.dp,
+                    size = 90.dp,
+                    cornerRadius = 14.dp,
                     fallbackContainerColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f),
                     fallbackIconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    fallbackIconSize = 30.dp,
+                    fallbackIconSize = 32.dp,
                     border = BorderStroke(
                         1.dp,
-                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.14f)
+                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f)
                     ),
-                    shadowElevation = 3.dp
+                    shadowElevation = 6.dp
                 )
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
                         text = displayTitle,
@@ -808,42 +863,74 @@ private fun ResumeHeroCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (!chapterLabel.isNullOrBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Chapters,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = chapterLabel,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontWeight = FontWeight.Medium
+                                ).tabular(),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     Text(
                         text = timeSummary,
                         style = MaterialTheme.typography.bodySmall.tabular(),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.84f),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Button(
-                        onClick = onResume,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        modifier = Modifier.heightIn(min = 40.dp)
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Play,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Resume")
-                    }
                 }
             }
 
-            if (book.durationMs > 0L) {
-                LinearProgressIndicator(
-                    progress = { fraction },
-                    strokeCap = StrokeCap.Round,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {},
-                    trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                )
+            // Bottom footer: progress bar + tactile Resume pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (book.durationMs > 0L) {
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        strokeCap = StrokeCap.Round,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {},
+                        trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+
+                Button(
+                    onClick = onResume,
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
+                    modifier = Modifier.heightIn(min = 40.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Play,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Resume")
+                }
             }
         }
     }

@@ -31,7 +31,8 @@ class MainActivity : ComponentActivity() {
             app.webDavClient,
             app.progressRepository,
             app.libraryCollectionRepository,
-            app.bookCoverRepository
+            app.bookCoverRepository,
+            app.chapterCacheRepository
         )
     }
 
