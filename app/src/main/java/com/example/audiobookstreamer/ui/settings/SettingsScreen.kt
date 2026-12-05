@@ -1,5 +1,14 @@
 package com.example.audiobookstreamer.ui.settings
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,12 +16,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,8 +29,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,10 +48,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.player.CacheConfig
 import com.example.audiobookstreamer.player.PlaybackRewindConfig
@@ -54,14 +62,27 @@ import com.example.audiobookstreamer.ui.common.FileSizeFormatter
 import com.example.audiobookstreamer.ui.theme.AppTheme
 import com.example.audiobookstreamer.ui.theme.swatchColors
 import com.example.audiobookstreamer.ui.theme.tabular
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
- * Settings screen for WebDAV credentials with inline connection testing,
- * setup guidance, and confirmed disk cache controls.
+ * Focused sub-pages inside the Settings tab so each category stays calm and uncluttered.
+ */
+enum class SettingsSection(val title: String) {
+    WEBDAV("WebDAV Connection"),
+    APPEARANCE("Appearance"),
+    PLAYBACK("Playback"),
+    STORAGE("Storage & Cache")
+}
+
+/**
+ * Distilled Settings hub with progressive disclosure: 4 clean summary rows leading to
+ * focused sub-pages for WebDAV Connection, Appearance, Playback, and Storage & Cache.
  */
 @Composable
 fun SettingsScreen(
     formState: SettingsFormState,
+    activeSection: SettingsSection?,
+    onSelectSection: (SettingsSection?) -> Unit,
     onBaseUrlChange: (String) -> Unit,
     onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
@@ -80,30 +101,247 @@ fun SettingsScreen(
     onClearCacheClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var passwordVisible by remember { mutableStateOf(false) }
-    var showSetupHelp by rememberSaveable { mutableStateOf(false) }
-    var showClearCacheDialog by remember { mutableStateOf(false) }
+    BackHandler(enabled = activeSection != null) {
+        onSelectSection(null)
+    }
 
+    AnimatedContent(
+        targetState = activeSection,
+        transitionSpec = {
+            if (targetState != null) {
+                (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 5 } + fadeIn(tween(180)))
+                    .togetherWith(
+                        slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 8 } + fadeOut(tween(120))
+                    )
+            } else {
+                (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 6 } + fadeIn(tween(180)))
+                    .togetherWith(
+                        slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 5 } + fadeOut(tween(120))
+                    )
+            }
+        },
+        label = "settingsSectionTransition",
+        modifier = modifier.fillMaxSize()
+    ) { section ->
+        when (section) {
+            null -> SettingsHub(
+                formState = formState,
+                onSelectSection = onSelectSection
+            )
+            SettingsSection.WEBDAV -> WebDavSettingsPage(
+                formState = formState,
+                onBaseUrlChange = onBaseUrlChange,
+                onUsernameChange = onUsernameChange,
+                onPasswordChange = onPasswordChange,
+                onTestConnectionClick = onTestConnectionClick,
+                onSaveClick = onSaveClick
+            )
+            SettingsSection.APPEARANCE -> AppearanceSettingsPage(
+                selectedTheme = formState.appTheme,
+                onSelectTheme = onAppThemeSelected
+            )
+            SettingsSection.PLAYBACK -> PlaybackSettingsPage(
+                formState = formState,
+                onPauseRewindChange = onPauseRewindChange,
+                onPauseRewindCommitted = onPauseRewindCommitted,
+                onSkipBackChange = onSkipBackChange,
+                onSkipBackCommitted = onSkipBackCommitted,
+                onSkipForwardChange = onSkipForwardChange,
+                onSkipForwardCommitted = onSkipForwardCommitted
+            )
+            SettingsSection.STORAGE -> StorageSettingsPage(
+                formState = formState,
+                onMaxCacheSizeChange = onMaxCacheSizeChange,
+                onMaxCacheSizeCommitted = onMaxCacheSizeCommitted,
+                onWifiPreloadChange = onWifiPreloadChange,
+                onClearCacheClick = onClearCacheClick
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsHub(
+    formState: SettingsFormState,
+    onSelectSection: (SettingsSection) -> Unit
+) {
+    val hostSummary = remember(formState.baseUrl, formState.username, formState.password) {
+        if (formState.username.isBlank() || formState.password.isBlank()) {
+            "Not connected yet"
+        } else {
+            val host = formState.baseUrl.trim().toHttpUrlOrNull()?.host
+            if (!host.isNullOrBlank()) "$host · Connected" else "Connected"
+        }
+    }
+    val hasMissingCreds = formState.username.isBlank() || formState.password.isBlank()
+    val playbackSummary = remember(
+        formState.pauseRewindSeconds,
+        formState.skipBackSeconds,
+        formState.skipForwardSeconds
+    ) {
+        val pauseText = if (formState.pauseRewindSeconds == 0) {
+            "Pause off"
+        } else {
+            "Pause −${formState.pauseRewindSeconds}s"
+        }
+        "$pauseText · Rewind ${formState.skipBackSeconds}s · Forward ${formState.skipForwardSeconds}s"
+    }
     val usedLabel = if (formState.currentCacheBytes == 0L) {
         "0 B"
     } else {
         FileSizeFormatter.format(formState.currentCacheBytes)
     }
+    val storageSummary = "$usedLabel of ${formState.maxCacheSizeMb} MB used"
 
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(vertical = 8.dp)
+    ) {
+        SettingsMenuRow(
+            icon = AppIcons.Cloud,
+            title = SettingsSection.WEBDAV.title,
+            summary = hostSummary,
+            highlightSummary = hasMissingCreds,
+            onClick = { onSelectSection(SettingsSection.WEBDAV) }
+        )
+        SettingsHubDivider()
+
+        SettingsMenuRow(
+            icon = AppIcons.Palette,
+            title = SettingsSection.APPEARANCE.title,
+            summary = formState.appTheme.displayName,
+            trailingSwatch = formState.appTheme,
+            onClick = { onSelectSection(SettingsSection.APPEARANCE) }
+        )
+        SettingsHubDivider()
+
+        SettingsMenuRow(
+            icon = AppIcons.Headphones,
+            title = SettingsSection.PLAYBACK.title,
+            summary = playbackSummary,
+            tabularSummary = true,
+            onClick = { onSelectSection(SettingsSection.PLAYBACK) }
+        )
+        SettingsHubDivider()
+
+        SettingsMenuRow(
+            icon = AppIcons.Storage,
+            title = SettingsSection.STORAGE.title,
+            summary = storageSummary,
+            tabularSummary = true,
+            onClick = { onSelectSection(SettingsSection.STORAGE) }
+        )
+    }
+}
+
+@Composable
+private fun SettingsHubDivider() {
+    HorizontalDivider(
+        thickness = 0.5.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+    )
+}
+
+@Composable
+private fun SettingsMenuRow(
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    highlightSummary: Boolean = false,
+    tabularSummary: Boolean = false,
+    trailingSwatch: AppTheme? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .heightIn(min = 72.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.size(40.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = summary,
+                style = if (tabularSummary) {
+                    MaterialTheme.typography.bodySmall.tabular()
+                } else {
+                    MaterialTheme.typography.bodySmall
+                },
+                color = if (highlightSummary) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (trailingSwatch != null) {
+            ThemeSwatchDot(theme = trailingSwatch, sizeDp = 20)
+        }
+
+        Icon(
+            imageVector = AppIcons.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun WebDavSettingsPage(
+    formState: SettingsFormState,
+    onBaseUrlChange: (String) -> Unit,
+    onUsernameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onTestConnectionClick: () -> Unit,
+    onSaveClick: () -> Unit
+) {
+    var passwordVisible by remember { mutableStateOf(false) }
+    var showSetupHelp by rememberSaveable { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            text = "WebDAV Connection",
-            style = MaterialTheme.typography.titleMedium
-        )
-        Text(
             text = "Your password is encrypted on this device with Android Keystore.",
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
@@ -179,7 +417,9 @@ fun SettingsScreen(
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             OutlinedButton(
@@ -224,319 +464,274 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+}
 
-        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+@Composable
+private fun AppearanceSettingsPage(
+    selectedTheme: AppTheme,
+    onSelectTheme: (AppTheme) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "Choose a reading theme for your library and player.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
 
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Appearance",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Text(
-                    text = "Choose a reading theme for your library and player.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                AppTheme.entries.forEach { themeOption ->
-                    val isSelected = formState.appTheme == themeOption
-                    val (swatchBg, swatchAccent) = themeOption.swatchColors()
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        border = BorderStroke(
-                            width = if (isSelected) 1.5.dp else 0.75.dp,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                            }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onAppThemeSelected(themeOption) }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = swatchBg,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(12.dp)
-                                            .clip(CircleShape)
-                                            .background(swatchAccent)
-                                    )
-                                }
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(1.dp)
-                            ) {
-                                Text(
-                                    text = themeOption.displayName,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = themeOption.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = AppIcons.Check,
-                                    contentDescription = "Selected",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+        AppTheme.entries.forEach { themeOption ->
+            val isSelected = selectedTheme == themeOption
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+                border = BorderStroke(
+                    width = if (isSelected) 1.5.dp else 0.75.dp,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
                     }
-                }
-            }
-        }
-
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSelectTheme(themeOption) }
             ) {
-                Text(
-                    text = "Playback Controls",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Text(
-                    text = "Rewind slightly when pausing so resuming starts in context, and customize your quick skip buttons.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                // 1. Auto-rewind on pause (0s..15s, 1s step)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text(
-                        text = "Rewind on pause",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        text = PlaybackRewindConfig.formatPauseRewindLabel(formState.pauseRewindSeconds),
-                        style = MaterialTheme.typography.labelLarge.tabular(),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Slider(
-                    value = formState.pauseRewindSeconds.toFloat(),
-                    onValueChange = { value ->
-                        onPauseRewindChange(PlaybackRewindConfig.snapPauseRewindSec(value))
-                    },
-                    onValueChangeFinished = onPauseRewindCommitted,
-                    valueRange = PlaybackRewindConfig.MIN_PAUSE_REWIND_SEC.toFloat()..PlaybackRewindConfig.MAX_PAUSE_REWIND_SEC.toFloat(),
-                    steps = PlaybackRewindConfig.MAX_PAUSE_REWIND_SEC - PlaybackRewindConfig.MIN_PAUSE_REWIND_SEC - 1,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                // 2. Quick rewind (5s..60s, 5s step)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Quick rewind",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        text = PlaybackRewindConfig.formatSkipLabel(formState.skipBackSeconds),
-                        style = MaterialTheme.typography.labelLarge.tabular(),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Slider(
-                    value = formState.skipBackSeconds.toFloat(),
-                    onValueChange = { value ->
-                        onSkipBackChange(PlaybackRewindConfig.snapSkipSec(value))
-                    },
-                    onValueChangeFinished = onSkipBackCommitted,
-                    valueRange = PlaybackRewindConfig.MIN_SKIP_SEC.toFloat()..PlaybackRewindConfig.MAX_SKIP_SEC.toFloat(),
-                    steps = ((PlaybackRewindConfig.MAX_SKIP_SEC - PlaybackRewindConfig.MIN_SKIP_SEC) / PlaybackRewindConfig.SKIP_STEP_SEC) - 1,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                // 3. Quick forward (5s..60s, 5s step)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Quick forward",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        text = PlaybackRewindConfig.formatSkipLabel(formState.skipForwardSeconds),
-                        style = MaterialTheme.typography.labelLarge.tabular(),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Slider(
-                    value = formState.skipForwardSeconds.toFloat(),
-                    onValueChange = { value ->
-                        onSkipForwardChange(PlaybackRewindConfig.snapSkipSec(value))
-                    },
-                    onValueChangeFinished = onSkipForwardCommitted,
-                    valueRange = PlaybackRewindConfig.MIN_SKIP_SEC.toFloat()..PlaybackRewindConfig.MAX_SKIP_SEC.toFloat(),
-                    steps = ((PlaybackRewindConfig.MAX_SKIP_SEC - PlaybackRewindConfig.MIN_SKIP_SEC) / PlaybackRewindConfig.SKIP_STEP_SEC) - 1,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                val playbackMsg = formState.playbackFeedbackMessage
-                if (playbackMsg != null) {
-                    Text(
-                        text = playbackMsg,
-                        style = MaterialTheme.typography.bodySmall.tabular(),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-        }
-
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = "Storage Cache",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Text(
-                    text = "Stores recently streamed audio in app cache and automatically clears older data to stay within your limit.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Text(
-                    text = "Cache used: $usedLabel of ${formState.maxCacheSizeMb} MB",
-                    style = MaterialTheme.typography.bodyMedium.tabular()
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Cache limit",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        text = "${formState.maxCacheSizeMb} MB",
-                        style = MaterialTheme.typography.labelLarge.tabular(),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-
-                Slider(
-                    value = formState.maxCacheSizeMb.toFloat(),
-                    onValueChange = { value ->
-                        onMaxCacheSizeChange(CacheConfig.snapCacheMb(value))
-                    },
-                    onValueChangeFinished = onMaxCacheSizeCommitted,
-                    valueRange = CacheConfig.MIN_CACHE_MB.toFloat()..CacheConfig.MAX_CACHE_MB.toFloat(),
-                    steps = 9, // 100..200 in 10 MB steps
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Text(
-                    text = "New limits apply when playback is idle or on your next book.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                    ThemeSwatchDot(theme = themeOption, sizeDp = 30)
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = "Preload on Wi-Fi",
-                            style = MaterialTheme.typography.bodyMedium
+                            text = themeOption.displayName,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Quietly caches your latest book's header and resume point on Wi-Fi for faster starts.",
+                            text = themeOption.subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(
-                        checked = formState.wifiPreloadEnabled,
-                        onCheckedChange = onWifiPreloadChange
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = { showClearCacheDialog = true },
-                    enabled = !formState.isClearingCache,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (formState.isClearingCache) "Clearing cache..." else "Clear Cache")
-                }
-
-                val cacheMsg = formState.cacheFeedbackMessage
-                if (cacheMsg != null) {
-                    Text(
-                        text = cacheMsg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    if (isSelected) {
+                        Icon(
+                            imageVector = AppIcons.Check,
+                            contentDescription = "Selected",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackSettingsPage(
+    formState: SettingsFormState,
+    onPauseRewindChange: (Int) -> Unit,
+    onPauseRewindCommitted: () -> Unit,
+    onSkipBackChange: (Int) -> Unit,
+    onSkipBackCommitted: () -> Unit,
+    onSkipForwardChange: (Int) -> Unit,
+    onSkipForwardCommitted: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        Text(
+            text = "Rewind slightly when pausing so resuming starts in context, and customize your quick skip buttons.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        SliderSettingBlock(
+            label = "Rewind on pause",
+            valueLabel = PlaybackRewindConfig.formatPauseRewindLabel(formState.pauseRewindSeconds),
+            helper = "0s turns auto-rewind off (max ${PlaybackRewindConfig.MAX_PAUSE_REWIND_SEC}s).",
+            value = formState.pauseRewindSeconds.toFloat(),
+            valueRange = PlaybackRewindConfig.MIN_PAUSE_REWIND_SEC.toFloat()..PlaybackRewindConfig.MAX_PAUSE_REWIND_SEC.toFloat(),
+            steps = PlaybackRewindConfig.MAX_PAUSE_REWIND_SEC - PlaybackRewindConfig.MIN_PAUSE_REWIND_SEC - 1,
+            onValueChange = { onPauseRewindChange(PlaybackRewindConfig.snapPauseRewindSec(it)) },
+            onValueChangeFinished = onPauseRewindCommitted
+        )
+
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        )
+
+        SliderSettingBlock(
+            label = "Quick rewind",
+            valueLabel = PlaybackRewindConfig.formatSkipLabel(formState.skipBackSeconds),
+            helper = "Used by Now Playing and notification rewind (${PlaybackRewindConfig.MIN_SKIP_SEC}s–${PlaybackRewindConfig.MAX_SKIP_SEC}s).",
+            value = formState.skipBackSeconds.toFloat(),
+            valueRange = PlaybackRewindConfig.MIN_SKIP_SEC.toFloat()..PlaybackRewindConfig.MAX_SKIP_SEC.toFloat(),
+            steps = ((PlaybackRewindConfig.MAX_SKIP_SEC - PlaybackRewindConfig.MIN_SKIP_SEC) / PlaybackRewindConfig.SKIP_STEP_SEC) - 1,
+            onValueChange = { onSkipBackChange(PlaybackRewindConfig.snapSkipSec(it)) },
+            onValueChangeFinished = onSkipBackCommitted
+        )
+
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        )
+
+        SliderSettingBlock(
+            label = "Quick forward",
+            valueLabel = PlaybackRewindConfig.formatSkipLabel(formState.skipForwardSeconds),
+            helper = "Used by Now Playing and notification forward (${PlaybackRewindConfig.MIN_SKIP_SEC}s–${PlaybackRewindConfig.MAX_SKIP_SEC}s).",
+            value = formState.skipForwardSeconds.toFloat(),
+            valueRange = PlaybackRewindConfig.MIN_SKIP_SEC.toFloat()..PlaybackRewindConfig.MAX_SKIP_SEC.toFloat(),
+            steps = ((PlaybackRewindConfig.MAX_SKIP_SEC - PlaybackRewindConfig.MIN_SKIP_SEC) / PlaybackRewindConfig.SKIP_STEP_SEC) - 1,
+            onValueChange = { onSkipForwardChange(PlaybackRewindConfig.snapSkipSec(it)) },
+            onValueChangeFinished = onSkipForwardCommitted
+        )
+
+        val playbackMsg = formState.playbackFeedbackMessage
+        if (playbackMsg != null) {
+            Text(
+                text = playbackMsg,
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@Composable
+private fun StorageSettingsPage(
+    formState: SettingsFormState,
+    onMaxCacheSizeChange: (Int) -> Unit,
+    onMaxCacheSizeCommitted: () -> Unit,
+    onWifiPreloadChange: (Boolean) -> Unit,
+    onClearCacheClick: () -> Unit
+) {
+    var showClearCacheDialog by remember { mutableStateOf(false) }
+    val usedLabel = if (formState.currentCacheBytes == 0L) {
+        "0 B"
+    } else {
+        FileSizeFormatter.format(formState.currentCacheBytes)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        Text(
+            text = "Recently streamed audio is cached locally and automatically trimmed to stay within your limit.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Cache used",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "$usedLabel / ${formState.maxCacheSizeMb} MB",
+                    style = MaterialTheme.typography.titleSmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        SliderSettingBlock(
+            label = "Cache limit",
+            valueLabel = "${formState.maxCacheSizeMb} MB",
+            helper = "New limits apply when playback is idle or on your next book.",
+            value = formState.maxCacheSizeMb.toFloat(),
+            valueRange = CacheConfig.MIN_CACHE_MB.toFloat()..CacheConfig.MAX_CACHE_MB.toFloat(),
+            steps = 9,
+            onValueChange = { onMaxCacheSizeChange(CacheConfig.snapCacheMb(it)) },
+            onValueChangeFinished = onMaxCacheSizeCommitted
+        )
+
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Preload on Wi-Fi",
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Text(
+                    text = "Quietly caches your latest book's header and resume point on Wi-Fi for faster starts.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = formState.wifiPreloadEnabled,
+                onCheckedChange = onWifiPreloadChange
+            )
+        }
+
+        OutlinedButton(
+            onClick = { showClearCacheDialog = true },
+            enabled = !formState.isClearingCache,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (formState.isClearingCache) "Clearing cache..." else "Clear Cache")
+        }
+
+        val cacheMsg = formState.cacheFeedbackMessage
+        if (cacheMsg != null) {
+            Text(
+                text = cacheMsg,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
         }
     }
 
@@ -570,5 +765,72 @@ fun SettingsScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun SliderSettingBlock(
+    label: String,
+    valueLabel: String,
+    helper: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = valueLabel,
+                style = MaterialTheme.typography.labelLarge.tabular(),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = valueRange,
+            steps = steps,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            text = helper,
+            style = MaterialTheme.typography.bodySmall.tabular(),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun ThemeSwatchDot(
+    theme: AppTheme,
+    sizeDp: Int
+) {
+    val (swatchBg, swatchAccent) = theme.swatchColors()
+    Surface(
+        shape = CircleShape,
+        color = swatchBg,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        modifier = Modifier.size(sizeDp.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .size((sizeDp * 0.42f).dp)
+                    .clip(CircleShape)
+                    .background(swatchAccent)
+            )
+        }
     }
 }

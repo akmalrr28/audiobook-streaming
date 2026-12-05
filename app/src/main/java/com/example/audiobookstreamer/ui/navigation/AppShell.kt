@@ -58,6 +58,7 @@ import com.example.audiobookstreamer.ui.player.MiniPlayerBar
 import com.example.audiobookstreamer.ui.player.PlayerScreen
 import com.example.audiobookstreamer.ui.player.PlayerViewModel
 import com.example.audiobookstreamer.ui.settings.SettingsScreen
+import com.example.audiobookstreamer.ui.settings.SettingsSection
 import com.example.audiobookstreamer.ui.settings.SettingsViewModel
 import com.example.audiobookstreamer.ui.theme.UiSansFontFamily
 import com.example.audiobookstreamer.ui.theme.tabular
@@ -86,6 +87,7 @@ fun AppShell(
     onPlaybackInitiated: () -> Unit = {}
 ) {
     var activeTab by rememberSaveable { mutableStateOf(AppTab.LIBRARY) }
+    var activeSettingsSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showCreateCollectionDialog by remember { mutableStateOf(false) }
     var showAddToCollectionSheet by remember { mutableStateOf(false) }
@@ -102,6 +104,8 @@ fun AppShell(
             if (libraryState.isSelectionMode) {
                 libraryViewModel.exitSelectionMode()
             }
+        } else {
+            activeSettingsSection = null
         }
     }
 
@@ -111,7 +115,7 @@ fun AppShell(
         }
     }
 
-    BackHandler(enabled = !showNowPlaying && activeTab != AppTab.LIBRARY) {
+    BackHandler(enabled = !showNowPlaying && activeTab != AppTab.LIBRARY && activeSettingsSection == null) {
         activeTab = AppTab.LIBRARY
     }
 
@@ -146,7 +150,7 @@ fun AppShell(
                             } else {
                                 when (activeTab) {
                                     AppTab.LIBRARY -> "Library"
-                                    AppTab.SETTINGS -> "Settings"
+                                    AppTab.SETTINGS -> activeSettingsSection?.title ?: "Settings"
                                 }
                             }
                             AnimatedContent(
@@ -179,18 +183,25 @@ fun AppShell(
                             }
                         },
                         navigationIcon = {
+                            val showSettingsBack = activeTab == AppTab.SETTINGS && activeSettingsSection != null
                             AnimatedVisibility(
-                                visible = isLibrarySelection,
+                                visible = isLibrarySelection || showSettingsBack,
                                 enter = fadeIn(tween(160)),
                                 exit = fadeOut(tween(110))
                             ) {
                                 IconButton(
-                                    onClick = libraryViewModel::exitSelectionMode,
+                                    onClick = {
+                                        if (isLibrarySelection) {
+                                            libraryViewModel.exitSelectionMode()
+                                        } else {
+                                            activeSettingsSection = null
+                                        }
+                                    },
                                     modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
-                                        imageVector = AppIcons.Close,
-                                        contentDescription = "Cancel selection"
+                                        imageVector = if (isLibrarySelection) AppIcons.Close else AppIcons.ArrowUpward,
+                                        contentDescription = if (isLibrarySelection) "Cancel selection" else "Back to Settings"
                                     )
                                 }
                             }
@@ -343,12 +354,17 @@ fun AppShell(
                                 onRenameCollection = libraryViewModel::renameCollection,
                                 onDeleteCollection = libraryViewModel::deleteCollection,
                                 onRefresh = libraryViewModel::refresh,
-                                onOpenSettings = { activeTab = AppTab.SETTINGS },
+                                onOpenSettings = {
+                                    activeTab = AppTab.SETTINGS
+                                    activeSettingsSection = SettingsSection.WEBDAV
+                                },
                                 modifier = contentModifier
                             )
 
                             AppTab.SETTINGS -> SettingsScreen(
                                 formState = settingsForm,
+                                activeSection = activeSettingsSection,
+                                onSelectSection = { activeSettingsSection = it },
                                 onBaseUrlChange = settingsViewModel::onBaseUrlChange,
                                 onUsernameChange = settingsViewModel::onUsernameChange,
                                 onPasswordChange = settingsViewModel::onPasswordChange,
@@ -467,6 +483,7 @@ fun AppShell(
                     onOpenSettings = {
                         showNowPlaying = false
                         activeTab = AppTab.SETTINGS
+                        activeSettingsSection = SettingsSection.WEBDAV
                     },
                     modifier = Modifier
                         .fillMaxSize()
