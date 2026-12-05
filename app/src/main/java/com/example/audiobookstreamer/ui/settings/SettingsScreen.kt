@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.player.CacheConfig
+import com.example.audiobookstreamer.player.PlaybackRewindConfig
 import com.example.audiobookstreamer.ui.common.AppIcons
 import com.example.audiobookstreamer.ui.common.FileSizeFormatter
 import com.example.audiobookstreamer.ui.theme.tabular
@@ -59,6 +60,12 @@ fun SettingsScreen(
     onMaxCacheSizeChange: (Int) -> Unit,
     onMaxCacheSizeCommitted: () -> Unit,
     onWifiPreloadChange: (Boolean) -> Unit,
+    onPauseRewindChange: (Int) -> Unit = {},
+    onPauseRewindCommitted: () -> Unit = {},
+    onSkipBackChange: (Int) -> Unit = {},
+    onSkipBackCommitted: () -> Unit = {},
+    onSkipForwardChange: (Int) -> Unit = {},
+    onSkipForwardCommitted: () -> Unit = {},
     onClearCacheClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -208,6 +215,118 @@ fun SettingsScreen(
         }
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Playback Controls",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    text = "Rewind slightly when pausing so resuming starts in context, and customize your quick skip buttons.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                // 1. Auto-rewind on pause (0s..15s, 1s step)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Rewind on pause",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = PlaybackRewindConfig.formatPauseRewindLabel(formState.pauseRewindSeconds),
+                        style = MaterialTheme.typography.labelLarge.tabular(),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = formState.pauseRewindSeconds.toFloat(),
+                    onValueChange = { value ->
+                        onPauseRewindChange(PlaybackRewindConfig.snapPauseRewindSec(value))
+                    },
+                    onValueChangeFinished = onPauseRewindCommitted,
+                    valueRange = PlaybackRewindConfig.MIN_PAUSE_REWIND_SEC.toFloat()..PlaybackRewindConfig.MAX_PAUSE_REWIND_SEC.toFloat(),
+                    steps = PlaybackRewindConfig.MAX_PAUSE_REWIND_SEC - PlaybackRewindConfig.MIN_PAUSE_REWIND_SEC - 1,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // 2. Quick rewind (5s..60s, 5s step)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Quick rewind",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = PlaybackRewindConfig.formatSkipLabel(formState.skipBackSeconds),
+                        style = MaterialTheme.typography.labelLarge.tabular(),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = formState.skipBackSeconds.toFloat(),
+                    onValueChange = { value ->
+                        onSkipBackChange(PlaybackRewindConfig.snapSkipSec(value))
+                    },
+                    onValueChangeFinished = onSkipBackCommitted,
+                    valueRange = PlaybackRewindConfig.MIN_SKIP_SEC.toFloat()..PlaybackRewindConfig.MAX_SKIP_SEC.toFloat(),
+                    steps = ((PlaybackRewindConfig.MAX_SKIP_SEC - PlaybackRewindConfig.MIN_SKIP_SEC) / PlaybackRewindConfig.SKIP_STEP_SEC) - 1,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // 3. Quick forward (5s..60s, 5s step)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Quick forward",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = PlaybackRewindConfig.formatSkipLabel(formState.skipForwardSeconds),
+                        style = MaterialTheme.typography.labelLarge.tabular(),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = formState.skipForwardSeconds.toFloat(),
+                    onValueChange = { value ->
+                        onSkipForwardChange(PlaybackRewindConfig.snapSkipSec(value))
+                    },
+                    onValueChangeFinished = onSkipForwardCommitted,
+                    valueRange = PlaybackRewindConfig.MIN_SKIP_SEC.toFloat()..PlaybackRewindConfig.MAX_SKIP_SEC.toFloat(),
+                    steps = ((PlaybackRewindConfig.MAX_SKIP_SEC - PlaybackRewindConfig.MIN_SKIP_SEC) / PlaybackRewindConfig.SKIP_STEP_SEC) - 1,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                val playbackMsg = formState.playbackFeedbackMessage
+                if (playbackMsg != null) {
+                    Text(
+                        text = playbackMsg,
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
 
         Card(
             colors = CardDefaults.cardColors(

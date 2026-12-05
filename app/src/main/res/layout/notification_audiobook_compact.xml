@@ -49,15 +49,32 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <ImageButton
-            android:id="@+id/notif_prev"
+        <FrameLayout
+            android:id="@+id/notif_rewind"
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Previous chapter"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_notif_prev" />
+            android:contentDescription="Quick rewind">
+
+            <ImageView
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_gravity="center"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_notif_rewind" />
+
+            <TextView
+                android:id="@+id/notif_rewind_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:includeFontPadding="false"
+                android:paddingTop="3dp"
+                android:text="15"
+                android:textColor="#FFFFFFFF"
+                android:textSize="8.5dp"
+                android:textStyle="bold" />
+        </FrameLayout>
 
         <ImageButton
             android:id="@+id/notif_play_pause"
@@ -69,14 +86,31 @@
             android:scaleType="fitCenter"
             android:src="@drawable/ic_notif_play" />
 
-        <ImageButton
-            android:id="@+id/notif_next"
+        <FrameLayout
+            android:id="@+id/notif_forward"
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Next chapter"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_notif_next" />
+            android:contentDescription="Quick forward">
+
+            <ImageView
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_gravity="center"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_notif_forward" />
+
+            <TextView
+                android:id="@+id/notif_forward_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:includeFontPadding="false"
+                android:paddingTop="3dp"
+                android:text="30"
+                android:textColor="#FFFFFFFF"
+                android:textSize="8.5dp"
+                android:textStyle="bold" />
+        </FrameLayout>
     </LinearLayout>
 </FrameLayout>

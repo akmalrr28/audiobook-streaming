@@ -8,6 +8,7 @@ import com.example.audiobookstreamer.data.preferences.SettingsRepository
 import com.example.audiobookstreamer.data.webdav.WebDavClient
 import com.example.audiobookstreamer.player.CacheConfig
 import com.example.audiobookstreamer.player.MediaCacheManager
+import com.example.audiobookstreamer.player.PlaybackRewindConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,11 +27,15 @@ data class SettingsFormState(
     val password: String = "",
     val maxCacheSizeMb: Int = CacheConfig.DEFAULT_CACHE_MB,
     val wifiPreloadEnabled: Boolean = true,
+    val pauseRewindSeconds: Int = PlaybackRewindConfig.DEFAULT_PAUSE_REWIND_SEC,
+    val skipBackSeconds: Int = PlaybackRewindConfig.DEFAULT_SKIP_BACK_SEC,
+    val skipForwardSeconds: Int = PlaybackRewindConfig.DEFAULT_SKIP_FORWARD_SEC,
     val currentCacheBytes: Long = 0L,
     val isSaving: Boolean = false,
     val isTestingConnection: Boolean = false,
     val isClearingCache: Boolean = false,
     val feedbackMessage: String? = null,
+    val playbackFeedbackMessage: String? = null,
     val cacheFeedbackMessage: String? = null,
     val isError: Boolean = false
 )
@@ -56,7 +61,10 @@ class SettingsViewModel(
                     username = saved.username,
                     password = saved.password,
                     maxCacheSizeMb = saved.maxCacheSizeMb,
-                    wifiPreloadEnabled = saved.wifiPreloadEnabled
+                    wifiPreloadEnabled = saved.wifiPreloadEnabled,
+                    pauseRewindSeconds = saved.pauseRewindSeconds,
+                    skipBackSeconds = saved.skipBackSeconds,
+                    skipForwardSeconds = saved.skipForwardSeconds
                 )
             }
         }
@@ -107,6 +115,52 @@ class SettingsViewModel(
         }
         viewModelScope.launch {
             settingsRepository.saveWifiPreloadEnabled(enabled)
+        }
+    }
+
+    fun onPauseRewindChange(seconds: Int) {
+        val clamped = PlaybackRewindConfig.clampPauseRewindSec(seconds)
+        _formState.update { it.copy(pauseRewindSeconds = clamped, playbackFeedbackMessage = null) }
+    }
+
+    fun persistPauseRewind() {
+        val sec = _formState.value.pauseRewindSeconds
+        viewModelScope.launch {
+            settingsRepository.savePauseRewindSeconds(sec)
+            val label = PlaybackRewindConfig.formatPauseRewindLabel(sec)
+            _formState.update {
+                it.copy(playbackFeedbackMessage = "Pause auto-rewind saved ($label).")
+            }
+        }
+    }
+
+    fun onSkipBackChange(seconds: Int) {
+        val clamped = PlaybackRewindConfig.clampSkipSec(seconds)
+        _formState.update { it.copy(skipBackSeconds = clamped, playbackFeedbackMessage = null) }
+    }
+
+    fun persistSkipBack() {
+        val sec = _formState.value.skipBackSeconds
+        viewModelScope.launch {
+            settingsRepository.saveSkipBackSeconds(sec)
+            _formState.update {
+                it.copy(playbackFeedbackMessage = "Quick rewind saved (${sec}s).")
+            }
+        }
+    }
+
+    fun onSkipForwardChange(seconds: Int) {
+        val clamped = PlaybackRewindConfig.clampSkipSec(seconds)
+        _formState.update { it.copy(skipForwardSeconds = clamped, playbackFeedbackMessage = null) }
+    }
+
+    fun persistSkipForward() {
+        val sec = _formState.value.skipForwardSeconds
+        viewModelScope.launch {
+            settingsRepository.saveSkipForwardSeconds(sec)
+            _formState.update {
+                it.copy(playbackFeedbackMessage = "Quick forward saved (${sec}s).")
+            }
         }
     }
 

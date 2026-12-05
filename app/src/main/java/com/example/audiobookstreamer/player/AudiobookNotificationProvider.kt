@@ -19,6 +19,8 @@ import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import com.example.audiobookstreamer.R
 import com.example.audiobookstreamer.data.library.BookCoverRepository
+import com.example.audiobookstreamer.data.model.WebDavSettings
+import com.example.audiobookstreamer.ui.common.TimeFormatter
 import com.google.common.collect.ImmutableList
 
 /**
@@ -26,14 +28,17 @@ import com.google.common.collect.ImmutableList
  * - **Android 13+ (API 33+):** Delegates to Media3's native [DefaultMediaNotificationProvider],
  *   where Android SystemUI renders `MediaMetadata.artworkData` as a native full-bleed background.
  * - **Android 12 and below (e.g. Android 10):** Builds a custom scrimmed full-bleed cover art
- *   `RemoteViews` notification (pre-cropped to exact banner ratios + `centerCrop`) with warm amber
- *   primary Play/Pause button and chapter Prev/Next controls.
+ *   `RemoteViews` notification:
+ *     - **Compact (64dp / lock screen):** Slim view with book title, chapter, and Quick Rewind / Play-Pause / Quick Forward.
+ *     - **Expanded (164dp / swiped down):** Full chapter progress bar + elapsed/duration timestamps and
+ *       5-button transport (Prev Chapter · Quick Rewind · Play/Pause · Quick Forward · Next Chapter).
  */
 @OptIn(UnstableApi::class)
 class AudiobookNotificationProvider(
     context: Context,
     private val bookCoverRepository: BookCoverRepository,
-    private val activeBookIdProvider: () -> String
+    private val playerStateProvider: () -> PlayerUiState,
+    private val settingsProvider: () -> WebDavSettings
 ) : MediaNotification.Provider {
 
     private val appContext = context.applicationContext
@@ -65,23 +70,47 @@ class AudiobookNotificationProvider(
 
         val player = mediaSession.player
         val metadata = player.mediaMetadata
+        val uiState = playerStateProvider()
+        val settings = settingsProvider()
+
         val title = metadata.title?.toString()?.takeIf { it.isNotBlank() } ?: "Audiobook Streamer"
         val subtitle = metadata.artist?.toString()?.takeIf { it.isNotBlank() } ?: "Audiobook"
         val isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED
         val canPrev = player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)
         val canNext = player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT)
 
-        val activeBookId = activeBookIdProvider()
-        val coverPath = bookCoverRepository.getCachedCoverPath(activeBookId)
+        val skipBackLabel = PlaybackRewindConfig.clampSkipSec(settings.skipBackSeconds).toString()
+        val skipForwardLabel = PlaybackRewindConfig.clampSkipSec(settings.skipForwardSeconds).toString()
+
+        val coverPath = bookCoverRepository.getCachedCoverPath(uiState.activeBookId)
         val (compactBg, expandedBg) = resolveNotificationBackgrounds(coverPath)
+
+        // Current-chapter progress window for the expanded notification seeker bar
+        val seekerWindow = ChapterNavigator.resolveSeekerWindow(
+            chapters = uiState.chapters,
+            activeChapterIndex = uiState.activeChapterIndex,
+            totalDurationMs = uiState.durationMs
+        )
+        val currentBookPosMs = player.currentPosition.coerceAtLeast(0L)
+        val chapterElapsedMs = seekerWindow.positionInWindowMs(currentBookPosMs)
+        val chapterDurationMs = seekerWindow.durationMs
+        val chapterProgressFraction = seekerWindow.fractionForBookPosition(currentBookPosMs)
 
         val prevIntent = actionFactory.createMediaActionPendingIntent(
             mediaSession,
             Player.COMMAND_SEEK_TO_PREVIOUS
         )
+        val rewindIntent = actionFactory.createMediaActionPendingIntent(
+            mediaSession,
+            Player.COMMAND_SEEK_BACK
+        )
         val playPauseIntent = actionFactory.createMediaActionPendingIntent(
             mediaSession,
             Player.COMMAND_PLAY_PAUSE
+        )
+        val forwardIntent = actionFactory.createMediaActionPendingIntent(
+            mediaSession,
+            Player.COMMAND_SEEK_FORWARD
         )
         val nextIntent = actionFactory.createMediaActionPendingIntent(
             mediaSession,
@@ -101,15 +130,15 @@ class AudiobookNotificationProvider(
             } else {
                 setViewVisibility(R.id.notif_bg_art, View.GONE)
             }
+            setTextViewText(R.id.notif_rewind_label, skipBackLabel)
+            setTextViewText(R.id.notif_forward_label, skipForwardLabel)
+            setOnClickPendingIntent(R.id.notif_rewind, rewindIntent)
             setImageViewResource(
                 R.id.notif_play_pause,
                 if (isPlaying) R.drawable.ic_notif_pause else R.drawable.ic_notif_play
             )
             setOnClickPendingIntent(R.id.notif_play_pause, playPauseIntent)
-            setViewVisibility(R.id.notif_prev, if (canPrev) View.VISIBLE else View.GONE)
-            setViewVisibility(R.id.notif_next, if (canNext) View.VISIBLE else View.GONE)
-            if (canPrev) setOnClickPendingIntent(R.id.notif_prev, prevIntent)
-            if (canNext) setOnClickPendingIntent(R.id.notif_next, nextIntent)
+            setOnClickPendingIntent(R.id.notif_forward, forwardIntent)
         }
 
         val expandedViews = RemoteViews(appContext.packageName, R.layout.notification_audiobook_expanded).apply {
@@ -121,6 +150,26 @@ class AudiobookNotificationProvider(
             } else {
                 setViewVisibility(R.id.notif_bg_art, View.GONE)
             }
+
+            if (chapterDurationMs > 0L) {
+                setViewVisibility(R.id.notif_progress_row, View.VISIBLE)
+                setTextViewText(R.id.notif_elapsed, TimeFormatter.formatMs(chapterElapsedMs))
+                setTextViewText(R.id.notif_duration, TimeFormatter.formatMs(chapterDurationMs))
+                setProgressBar(
+                    R.id.notif_progress_bar,
+                    PROGRESS_MAX,
+                    (chapterProgressFraction * PROGRESS_MAX).toInt().coerceIn(0, PROGRESS_MAX),
+                    false
+                )
+            } else {
+                setViewVisibility(R.id.notif_progress_row, View.GONE)
+            }
+
+            setTextViewText(R.id.notif_rewind_label, skipBackLabel)
+            setTextViewText(R.id.notif_forward_label, skipForwardLabel)
+            setOnClickPendingIntent(R.id.notif_rewind, rewindIntent)
+            setOnClickPendingIntent(R.id.notif_forward, forwardIntent)
+
             setImageViewResource(
                 R.id.notif_play_pause,
                 if (isPlaying) R.drawable.ic_notif_pause_dark else R.drawable.ic_notif_play_dark
@@ -212,10 +261,11 @@ class AudiobookNotificationProvider(
     private companion object {
         const val CHANNEL_ID = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
         const val CHANNEL_NAME = "Audiobook playback"
-        // Match real Android notification banner aspect ratios (360dp x 64dp and 360dp x 128dp).
+        const val PROGRESS_MAX = 1000
+        // Match real Android notification banner aspect ratios (360dp x 64dp and 360dp x 164dp).
         const val COMPACT_BG_WIDTH_PX = 720
         const val COMPACT_BG_HEIGHT_PX = 128
         const val EXPANDED_BG_WIDTH_PX = 720
-        const val EXPANDED_BG_HEIGHT_PX = 256
+        const val EXPANDED_BG_HEIGHT_PX = 328
     }
 }

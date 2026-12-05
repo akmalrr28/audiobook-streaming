@@ -52,6 +52,7 @@ import com.example.audiobookstreamer.data.db.BookProgressEntity
 import com.example.audiobookstreamer.data.progress.ResumePositionCalculator
 import com.example.audiobookstreamer.player.ChapterLoadState
 import com.example.audiobookstreamer.player.ChapterNavigator
+import com.example.audiobookstreamer.player.PlaybackRewindConfig
 import com.example.audiobookstreamer.player.PlaybackSpeedConfig
 import com.example.audiobookstreamer.player.PlaybackStatus
 import com.example.audiobookstreamer.player.PlayerUiState
@@ -79,6 +80,8 @@ fun PlayerScreen(
     onTogglePlayPause: () -> Unit,
     onSkipBack: () -> Unit,
     onSkipForward: () -> Unit,
+    skipBackSeconds: Int = PlaybackRewindConfig.DEFAULT_SKIP_BACK_SEC,
+    skipForwardSeconds: Int = PlaybackRewindConfig.DEFAULT_SKIP_FORWARD_SEC,
     onSeekTo: (Long) -> Unit,
     onPreviousChapter: () -> Unit,
     onNextChapter: () -> Unit,
@@ -379,8 +382,8 @@ fun PlayerScreen(
 
                 SkipIntervalButton(
                     icon = AppIcons.RewindArc,
-                    secondsLabel = "15",
-                    contentDescriptionText = "Rewind 15 seconds",
+                    secondsLabel = skipBackSeconds.toString(),
+                    contentDescriptionText = "Rewind $skipBackSeconds seconds",
                     enabled = canControlPlayback,
                     onClick = onSkipBack
                 )
@@ -412,8 +415,8 @@ fun PlayerScreen(
 
                 SkipIntervalButton(
                     icon = AppIcons.ForwardArc,
-                    secondsLabel = "30",
-                    contentDescriptionText = "Forward 30 seconds",
+                    secondsLabel = skipForwardSeconds.toString(),
+                    contentDescriptionText = "Forward $skipForwardSeconds seconds",
                     enabled = canControlPlayback,
                     onClick = onSkipForward
                 )

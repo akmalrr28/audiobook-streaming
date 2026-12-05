@@ -19,6 +19,8 @@ class ChapterAwarePlayer(
     private val hasNextChapterProvider: () -> Boolean,
     private val onPreviousChapter: () -> Unit,
     private val onNextChapter: () -> Unit,
+    private val onSeekBack: () -> Unit = {},
+    private val onSeekForward: () -> Unit = {},
     private val metadataProvider: () -> MediaMetadata?
 ) : ForwardingSimpleBasePlayer(player) {
 
@@ -29,6 +31,8 @@ class ChapterAwarePlayer(
     override fun getState(): State {
         val state = super.getState()
         val commandsBuilder = state.availableCommands.buildUpon()
+            .add(COMMAND_SEEK_BACK)
+            .add(COMMAND_SEEK_FORWARD)
         if (hasPreviousChapterProvider()) {
             commandsBuilder.add(COMMAND_SEEK_TO_PREVIOUS)
             commandsBuilder.add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
@@ -77,6 +81,14 @@ class ChapterAwarePlayer(
             COMMAND_SEEK_TO_NEXT,
             COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> {
                 onNextChapter()
+                Futures.immediateVoidFuture()
+            }
+            COMMAND_SEEK_BACK -> {
+                onSeekBack()
+                Futures.immediateVoidFuture()
+            }
+            COMMAND_SEEK_FORWARD -> {
+                onSeekForward()
                 Futures.immediateVoidFuture()
             }
             else -> super.handleSeek(mediaItemIndex, positionMs, seekCommand)

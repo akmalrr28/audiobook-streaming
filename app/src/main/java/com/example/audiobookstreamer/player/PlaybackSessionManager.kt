@@ -133,6 +133,8 @@ class PlaybackSessionManager(
         hasNextChapterProvider = { stateStore.current.hasNextChapter },
         onPreviousChapter = { previousChapter() },
         onNextChapter = { nextChapter() },
+        onSeekBack = { seekByConfiguredDelta(forward = false) },
+        onSeekForward = { seekByConfiguredDelta(forward = true) },
         metadataProvider = { buildCurrentMediaMetadata() }
     )
 
@@ -159,6 +161,35 @@ class PlaybackSessionManager(
             )
             if (playbackState == Player.STATE_ENDED) {
                 persistProgressNow()
+            }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady &&
+                hasReachedReadyForCurrentBook &&
+                activeBookId != null &&
+                exoPlayer.playbackState != Player.STATE_ENDED &&
+                exoPlayer.playbackState != Player.STATE_IDLE &&
+                reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+            ) {
+                val rewindSec = PlaybackRewindConfig.clampPauseRewindSec(
+                    settingsProvider().pauseRewindSeconds
+                )
+                if (rewindSec > 0) {
+                    val currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    if (currentPos > 0L) {
+                        val duration = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                            ?: stateStore.current.durationMs
+                        val target = PlaybackPositionHelper.computeSkipTargetMs(
+                            currentPositionMs = currentPos,
+                            deltaMs = -(rewindSec * 1_000L),
+                            durationMs = duration
+                        )
+                        if (target < currentPos) {
+                            exoPlayer.seekTo(target)
+                        }
+                    }
+                }
             }
         }
 
@@ -195,6 +226,7 @@ class PlaybackSessionManager(
             if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                 updatePlayerMetrics()
                 persistProgressNow()
+                sessionPlayer.refreshChapterControls()
             }
         }
 
@@ -556,11 +588,34 @@ class PlaybackSessionManager(
         sessionPlayer.refreshChapterControls()
     }
 
+    private fun seekByConfiguredDelta(forward: Boolean) {
+        val settings = settingsProvider()
+        val deltaMs = if (forward) {
+            PlaybackRewindConfig.clampSkipSec(settings.skipForwardSeconds) * 1_000L
+        } else {
+            -(PlaybackRewindConfig.clampSkipSec(settings.skipBackSeconds) * 1_000L)
+        }
+        val currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val duration = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+            ?: stateStore.current.durationMs
+        val target = PlaybackPositionHelper.computeSkipTargetMs(
+            currentPositionMs = currentPos,
+            deltaMs = deltaMs,
+            durationMs = duration
+        )
+        exoPlayer.seekTo(target)
+    }
+
     private fun startPositionTicker() {
         if (positionTickerJob?.isActive == true) return
         positionTickerJob = scope.launch {
+            var tickCount = 0
             while (isActive) {
                 updatePlayerMetrics()
+                tickCount++
+                if (tickCount % 10 == 0) {
+                    sessionPlayer.refreshChapterControls()
+                }
                 delay(POSITION_POLL_INTERVAL_MS)
             }
         }

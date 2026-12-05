@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.audiobookstreamer.data.crypto.KeystoreCryptoManager
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.player.CacheConfig
+import com.example.audiobookstreamer.player.PlaybackRewindConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -38,7 +39,16 @@ class SettingsRepository(
             maxCacheSizeMb = CacheConfig.clampCacheMb(
                 prefs[KEY_MAX_CACHE_SIZE_MB] ?: CacheConfig.DEFAULT_CACHE_MB
             ),
-            wifiPreloadEnabled = prefs[KEY_WIFI_PRELOAD_ENABLED] ?: true
+            wifiPreloadEnabled = prefs[KEY_WIFI_PRELOAD_ENABLED] ?: true,
+            pauseRewindSeconds = PlaybackRewindConfig.clampPauseRewindSec(
+                prefs[KEY_PAUSE_REWIND_SECONDS] ?: PlaybackRewindConfig.DEFAULT_PAUSE_REWIND_SEC
+            ),
+            skipBackSeconds = PlaybackRewindConfig.clampSkipSec(
+                prefs[KEY_SKIP_BACK_SECONDS] ?: PlaybackRewindConfig.DEFAULT_SKIP_BACK_SEC
+            ),
+            skipForwardSeconds = PlaybackRewindConfig.clampSkipSec(
+                prefs[KEY_SKIP_FORWARD_SECONDS] ?: PlaybackRewindConfig.DEFAULT_SKIP_FORWARD_SEC
+            )
         )
     }
 
@@ -78,6 +88,24 @@ class SettingsRepository(
         }
     }
 
+    suspend fun savePauseRewindSeconds(seconds: Int) {
+        dataStore.edit { prefs ->
+            prefs[KEY_PAUSE_REWIND_SECONDS] = PlaybackRewindConfig.clampPauseRewindSec(seconds)
+        }
+    }
+
+    suspend fun saveSkipBackSeconds(seconds: Int) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SKIP_BACK_SECONDS] = PlaybackRewindConfig.clampSkipSec(seconds)
+        }
+    }
+
+    suspend fun saveSkipForwardSeconds(seconds: Int) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SKIP_FORWARD_SECONDS] = PlaybackRewindConfig.clampSkipSec(seconds)
+        }
+    }
+
     private companion object {
         val KEY_BASE_URL = stringPreferencesKey("webdav_base_url")
         val KEY_USERNAME = stringPreferencesKey("webdav_username")
@@ -85,5 +113,8 @@ class SettingsRepository(
         val KEY_LAST_FILE_PATH = stringPreferencesKey("last_file_path")
         val KEY_MAX_CACHE_SIZE_MB = intPreferencesKey("max_cache_size_mb")
         val KEY_WIFI_PRELOAD_ENABLED = booleanPreferencesKey("wifi_preload_enabled")
+        val KEY_PAUSE_REWIND_SECONDS = intPreferencesKey("pause_rewind_seconds")
+        val KEY_SKIP_BACK_SECONDS = intPreferencesKey("skip_back_seconds")
+        val KEY_SKIP_FORWARD_SECONDS = intPreferencesKey("skip_forward_seconds")
     }
 }

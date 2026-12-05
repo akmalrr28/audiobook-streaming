@@ -97,7 +97,8 @@ class AudiobookPlaybackService : MediaSessionService() {
             AudiobookNotificationProvider(
                 context = this,
                 bookCoverRepository = app.bookCoverRepository,
-                activeBookIdProvider = { app.playbackStateStore.current.activeBookId }
+                playerStateProvider = { app.playbackStateStore.current },
+                settingsProvider = { app.latestSettings }
             )
         )
         val manager = PlaybackSessionManager(

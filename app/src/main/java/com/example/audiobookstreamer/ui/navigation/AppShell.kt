@@ -357,6 +357,12 @@ fun AppShell(
                                 onMaxCacheSizeChange = settingsViewModel::onMaxCacheSizeChange,
                                 onMaxCacheSizeCommitted = settingsViewModel::persistMaxCacheSize,
                                 onWifiPreloadChange = settingsViewModel::onWifiPreloadChange,
+                                onPauseRewindChange = settingsViewModel::onPauseRewindChange,
+                                onPauseRewindCommitted = settingsViewModel::persistPauseRewind,
+                                onSkipBackChange = settingsViewModel::onSkipBackChange,
+                                onSkipBackCommitted = settingsViewModel::persistSkipBack,
+                                onSkipForwardChange = settingsViewModel::onSkipForwardChange,
+                                onSkipForwardCommitted = settingsViewModel::persistSkipForward,
                                 onClearCacheClick = {
                                     settingsViewModel.clearCache {
                                         playerViewModel.clearPlaybackCache()
@@ -442,11 +448,13 @@ fun AppShell(
                         playerViewModel.togglePlayPause()
                     },
                     onSkipBack = {
-                        playerViewModel.skipBy(PlaybackPositionHelper.SKIP_BACK_MS)
+                        playerViewModel.skipBy(-(savedSettings.skipBackSeconds * 1_000L))
                     },
                     onSkipForward = {
-                        playerViewModel.skipBy(PlaybackPositionHelper.SKIP_FORWARD_MS)
+                        playerViewModel.skipBy(savedSettings.skipForwardSeconds * 1_000L)
                     },
+                    skipBackSeconds = savedSettings.skipBackSeconds,
+                    skipForwardSeconds = savedSettings.skipForwardSeconds,
                     onSeekTo = playerViewModel::seekTo,
                     onPreviousChapter = playerViewModel::previousChapter,
                     onNextChapter = playerViewModel::nextChapter,
