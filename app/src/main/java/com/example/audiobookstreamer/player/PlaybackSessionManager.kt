@@ -323,7 +323,9 @@ class PlaybackSessionManager(
                 return@launch
             }
 
-            persistProgressNow()
+            persistProgressWithRewindIfPlaying()
+            activeBookId = null
+            hasReachedReadyForCurrentBook = false
             stopPositionTicker()
             stopAutoSaveTicker()
             exoPlayer.stop()
@@ -357,11 +359,11 @@ class PlaybackSessionManager(
             }
             persistedChaptersSignature = cachedChapters
 
-            val configuredRewindMs =
-                PlaybackRewindConfig.clampPauseRewindSec(settings.pauseRewindSeconds) * 1_000L
+            // Saved progress is already rewound once on pause or active-playback stop;
+            // restore the exact saved position here to prevent double-rewinding.
             val resumeMs = ResumePositionCalculator.computeResumePositionMs(
                 savedPositionMs = savedProgress?.positionMs ?: 0L,
-                rewindMs = configuredRewindMs,
+                rewindMs = 0L,
                 durationMs = savedProgress?.durationMs?.takeIf { it > 0L }
             )
             lastKnownPositionMs = resumeMs
@@ -448,7 +450,10 @@ class PlaybackSessionManager(
     }
 
     fun stopPlaybackSafely() {
-        persistProgressNow()
+        persistProgressWithRewindIfPlaying()
+        activeBookId = null
+        activeRelativePath = ""
+        hasReachedReadyForCurrentBook = false
         reconnectJob?.cancel()
         reconnectJob = null
         loadJob?.cancel()
@@ -456,9 +461,6 @@ class PlaybackSessionManager(
         stopAutoSaveTicker()
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
-        activeBookId = null
-        activeRelativePath = ""
-        hasReachedReadyForCurrentBook = false
         lastNotifiedChapterIndex = null
         lastKnownPositionMs = 0L
         serviceReconnectAttempt = 0
@@ -472,6 +474,35 @@ class PlaybackSessionManager(
     fun clearCacheSafely() {
         stopPlaybackSafely()
         mediaCacheManager.clearAllCache()
+    }
+
+    /**
+     * Persists progress while applying the configured pause-rewind ONLY if playback is still
+     * actively running (not already paused), preventing double-rewind across pause -> stop -> resume.
+     */
+    private fun persistProgressWithRewindIfPlaying() {
+        if (!hasReachedReadyForCurrentBook || activeBookId == null) return
+        val shouldApplyRewind = exoPlayer.playWhenReady &&
+            exoPlayer.playbackState != Player.STATE_ENDED &&
+            exoPlayer.playbackState != Player.STATE_IDLE
+        if (shouldApplyRewind) {
+            val rewindSec = PlaybackRewindConfig.clampPauseRewindSec(
+                settingsProvider().pauseRewindSeconds
+            )
+            if (rewindSec > 0) {
+                val currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val duration = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                    ?: stateStore.current.durationMs
+                val rewoundPos = PlaybackPositionHelper.computeSkipTargetMs(
+                    currentPositionMs = currentPos,
+                    deltaMs = -(rewindSec * 1_000L),
+                    durationMs = duration
+                )
+                persistProgressNow(positionOverrideMs = rewoundPos)
+                return
+            }
+        }
+        persistProgressNow()
     }
 
     fun persistProgressNow(positionOverrideMs: Long? = null) {
