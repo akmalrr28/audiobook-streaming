@@ -21,10 +21,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.data.model.BookChapter
 import com.example.audiobookstreamer.ui.common.TimeFormatter
+import com.example.audiobookstreamer.ui.theme.tabular
 
 /**
  * Bottom sheet displaying the book's chapter list and highlighting the active chapter.
@@ -57,7 +59,7 @@ fun ChapterSheet(
         ) {
             Text(
                 text = "Chapters (${chapters.size})",
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.tabular(),
                 modifier = Modifier.padding(bottom = 12.dp)
             )
 
@@ -96,7 +98,9 @@ fun ChapterSheet(
                             ) {
                                 Text(
                                     text = chapter.title,
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal
+                                    ),
                                     color = if (isActive) {
                                         MaterialTheme.colorScheme.onPrimaryContainer
                                     } else {
@@ -109,13 +113,15 @@ fun ChapterSheet(
                                 if (isActive) {
                                     Text(
                                         text = "Playing now",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontWeight = FontWeight.Medium
+                                        ),
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                 } else if (chapterDurationMs > 0L) {
                                     Text(
                                         text = "Starts ${TimeFormatter.formatMs(chapter.startMs)}",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.bodySmall.tabular(),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -125,7 +131,9 @@ fun ChapterSheet(
                                 ?: chapter.startMs
                             Text(
                                 text = TimeFormatter.formatMs(rightTimeMs),
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal
+                                ).tabular(),
                                 color = if (isActive) {
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 } else {

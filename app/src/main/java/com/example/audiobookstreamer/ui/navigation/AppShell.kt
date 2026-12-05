@@ -41,7 +41,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audiobookstreamer.player.PlaybackPositionHelper
 import com.example.audiobookstreamer.ui.common.AppIcons
@@ -56,6 +59,8 @@ import com.example.audiobookstreamer.ui.player.PlayerScreen
 import com.example.audiobookstreamer.ui.player.PlayerViewModel
 import com.example.audiobookstreamer.ui.settings.SettingsScreen
 import com.example.audiobookstreamer.ui.settings.SettingsViewModel
+import com.example.audiobookstreamer.ui.theme.UiSansFontFamily
+import com.example.audiobookstreamer.ui.theme.tabular
 
 private enum class AppTab(val label: String) {
     LIBRARY("Library"),
@@ -156,7 +161,21 @@ fun AppShell(
                                 },
                                 label = "topBarTitleTransition"
                             ) { label ->
-                                Text(label)
+                                val titleStyle = if (isLibrarySelection) {
+                                    MaterialTheme.typography.titleMedium.copy(
+                                        fontFamily = UiSansFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 19.sp
+                                    ).tabular()
+                                } else {
+                                    MaterialTheme.typography.titleLarge
+                                }
+                                Text(
+                                    text = label,
+                                    style = titleStyle,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         },
                         navigationIcon = {
@@ -384,7 +403,14 @@ fun AppShell(
             Scaffold(
                 topBar = {
                     TopAppBar(
-                        title = { Text("Now Playing") },
+                        title = {
+                            Text(
+                                text = "Now Playing",
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         navigationIcon = {
                             IconButton(
                                 onClick = { showNowPlaying = false },

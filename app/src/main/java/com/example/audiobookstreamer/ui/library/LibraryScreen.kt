@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -82,6 +83,9 @@ import com.example.audiobookstreamer.ui.common.BookCoverThumbnail
 import com.example.audiobookstreamer.ui.common.BookTitleFormatter
 import com.example.audiobookstreamer.ui.common.FileSizeFormatter
 import com.example.audiobookstreamer.ui.common.TimeFormatter
+import com.example.audiobookstreamer.ui.theme.LocalIsDarkTheme
+import com.example.audiobookstreamer.ui.theme.editorialBookTitleStyle
+import com.example.audiobookstreamer.ui.theme.tabular
 
 /**
  * Distilled flat .m4b audiobook library with local-only custom collections and inline multi-select.
@@ -411,7 +415,13 @@ private fun CollectionFilterRow(
             FilterChip(
                 selected = selectedCollectionId == null,
                 onClick = { onSelectCollection(null) },
-                label = { Text("All") }
+                label = {
+                    Text(
+                        text = "All",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             )
         }
         items(collections, key = { it.id }) { collection ->
@@ -423,8 +433,10 @@ private fun CollectionFilterRow(
                 label = {
                     Text(
                         text = label,
+                        style = MaterialTheme.typography.labelLarge.tabular(),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 220.dp)
                     )
                 }
             )
@@ -439,7 +451,13 @@ private fun CollectionFilterRow(
                         modifier = Modifier.size(18.dp)
                     )
                 },
-                label = { Text("Collection") }
+                label = {
+                    Text(
+                        text = "Collection",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             )
         }
     }
@@ -464,7 +482,7 @@ private fun CollectionActionStrip(
     ) {
         Text(
             text = countLabel,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.tabular(),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -570,7 +588,7 @@ private fun AudiobookRow(
         ) {
             Text(
                 text = displayTitle,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -591,7 +609,7 @@ private fun AudiobookRow(
             if (metaParts.isNotEmpty()) {
                 Text(
                     text = metaParts.joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.tabular(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -783,16 +801,15 @@ private fun ResumeHeroCard(
                 ) {
                     Text(
                         text = displayTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        style = editorialBookTitleStyle(LocalIsDarkTheme.current),
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = timeSummary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.84f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

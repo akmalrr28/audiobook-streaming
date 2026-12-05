@@ -38,10 +38,12 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:letterSpacing="0.02"
                 android:maxLines="1"
                 android:text="Audiobook Streamer"
                 android:textColor="#D9EFE9E1"
-                android:textSize="11sp" />
+                android:textSize="12sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -56,6 +58,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
+                android:includeFontPadding="false"
                 android:maxLines="1"
                 android:textColor="#FFFFFFFF"
                 android:textSize="16sp"
@@ -65,8 +68,9 @@
                 android:id="@+id/notif_subtitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 android:ellipsize="end"
+                android:includeFontPadding="false"
                 android:maxLines="1"
                 android:textColor="#FFE8B165"
                 android:textSize="13sp" />

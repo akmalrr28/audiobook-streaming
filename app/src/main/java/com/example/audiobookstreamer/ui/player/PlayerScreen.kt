@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -58,8 +59,11 @@ import com.example.audiobookstreamer.player.SeekerWindow
 import com.example.audiobookstreamer.ui.common.AppIcons
 import com.example.audiobookstreamer.ui.common.BookCoverThumbnail
 import com.example.audiobookstreamer.ui.common.BookTitleFormatter
+import com.example.audiobookstreamer.ui.common.ChapterLabelFormatter
 import com.example.audiobookstreamer.ui.common.FileSizeFormatter
 import com.example.audiobookstreamer.ui.common.TimeFormatter
+import com.example.audiobookstreamer.ui.theme.UiSansFontFamily
+import com.example.audiobookstreamer.ui.theme.tabular
 
 /**
  * Focused one-handed audiobook player with chapter-scoped seeker,
@@ -180,7 +184,6 @@ fun PlayerScreen(
                 Text(
                     text = cleanTitle,
                     style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
@@ -191,14 +194,49 @@ fun PlayerScreen(
             when {
                 activeChapter != null -> {
                     val idx = (playerState.activeChapterIndex ?: 0) + 1
-                    Text(
-                        text = "Chapter $idx of ${playerState.chapters.size} · ${activeChapter.title}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    val formattedChapter = remember(idx, playerState.chapters.size, activeChapter.title) {
+                        ChapterLabelFormatter.format(
+                            chapterNumber = idx,
+                            totalChapters = playerState.chapters.size,
+                            rawTitle = activeChapter.title
+                        )
+                    }
+                    if (formattedChapter.distinctTitle != null) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = formattedChapter.positionLabel,
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = formattedChapter.distinctTitle,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = formattedChapter.positionLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Medium
+                            ).tabular(),
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 playerState.chapterLoadState == ChapterLoadState.LOADING -> {
                     Text(
@@ -286,20 +324,27 @@ fun PlayerScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = TimeFormatter.formatMs(displayWindowPositionMs),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                     if (activeWindow.isChapterScoped && playerState.durationMs > 0L) {
                         Text(
                             text = "Total ${TimeFormatter.formatMs(bookCurrentMs)} / ${TimeFormatter.formatMs(playerState.durationMs)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.bodySmall.tabular(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                     Text(
                         text = if (activeWindow.durationMs > 0L) {
@@ -307,8 +352,9 @@ fun PlayerScreen(
                         } else {
                             "--:--"
                         },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                 }
             }
@@ -405,7 +451,9 @@ fun PlayerScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = PlaybackSpeedConfig.formatSpeed(playerState.playbackSpeed),
-                        maxLines = 1
+                        style = MaterialTheme.typography.labelLarge.tabular(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -423,6 +471,7 @@ fun PlayerScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Chapters (${playerState.chapters.size})",
+                            style = MaterialTheme.typography.labelLarge.tabular(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -462,6 +511,12 @@ private fun SkipIntervalButton(
     enabled: Boolean,
     onClick: () -> Unit
 ) {
+    // Keep the "15" / "30" numeral locked proportionally inside the 34dp vector arc
+    // so Android accessibility fontScale (1.3x–2.0x) never collides with the icon ring.
+    val density = LocalDensity.current
+    val glyphFontSize = remember(density) { with(density) { 10.5.dp.toSp() } }
+    val glyphLineHeight = remember(density) { with(density) { 11.dp.toSp() } }
+
     IconButton(
         onClick = onClick,
         enabled = enabled,
@@ -477,7 +532,14 @@ private fun SkipIntervalButton(
             )
             Text(
                 text = secondsLabel,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = UiSansFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = glyphFontSize,
+                    lineHeight = glyphLineHeight
+                ).tabular(),
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier.padding(top = 3.dp)
             )
         }
@@ -521,8 +583,8 @@ private fun StatusPill(
         if (secondaryLine != null) {
             Text(
                 text = secondaryLine,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
             )
         }
     }
@@ -613,7 +675,7 @@ private fun PlayerEmptyState(
                         }
                         Text(
                             text = timeText,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.tabular(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         if (lastPlayedBook.durationMs > 0L) {

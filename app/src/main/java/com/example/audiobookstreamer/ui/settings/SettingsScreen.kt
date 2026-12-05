@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.player.CacheConfig
 import com.example.audiobookstreamer.ui.common.AppIcons
 import com.example.audiobookstreamer.ui.common.FileSizeFormatter
+import com.example.audiobookstreamer.ui.theme.tabular
 
 /**
  * Settings screen for WebDAV credentials with inline connection testing,
@@ -80,7 +81,7 @@ fun SettingsScreen(
     ) {
         Text(
             text = "WebDAV Connection",
-            style = MaterialTheme.typography.titleLarge
+            style = MaterialTheme.typography.titleMedium
         )
         Text(
             text = "Your password is encrypted on this device with Android Keystore.",
@@ -230,7 +231,7 @@ fun SettingsScreen(
 
                 Text(
                     text = "Cache used: $usedLabel of ${formState.maxCacheSizeMb} MB",
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium.tabular()
                 )
 
                 Row(
@@ -244,7 +245,7 @@ fun SettingsScreen(
                     )
                     Text(
                         text = "${formState.maxCacheSizeMb} MB",
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelLarge.tabular(),
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
@@ -262,7 +263,7 @@ fun SettingsScreen(
 
                 Text(
                     text = "New limits apply when playback is idle or on your next book.",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 

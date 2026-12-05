@@ -5,6 +5,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 // Warm nocturnal slate & amber audiobook palette designed for comfortable low-glare reading/listening.
@@ -72,16 +75,23 @@ private val LightColorScheme = lightColorScheme(
     outlineVariant = Color(0xFFD5CBBF)
 )
 
-/** Material 3 theme wrapper with a warm slate-and-amber palette across light and dark modes. */
+/** Exposes the active theme polarity for typography optical compensation helpers. */
+val LocalIsDarkTheme = staticCompositionLocalOf { false }
+
+/** Material 3 theme wrapper with warm slate-and-amber palette and editorial bookish typography. */
 @Composable
 fun AudiobookStreamerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val typography = remember(darkTheme) { audiobookTypography(darkTheme) }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        content = content
-    )
+    CompositionLocalProvider(LocalIsDarkTheme provides darkTheme) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = typography,
+            content = content
+        )
+    }
 }

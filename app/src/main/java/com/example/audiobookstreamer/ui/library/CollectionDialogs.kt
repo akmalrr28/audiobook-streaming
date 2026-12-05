@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.data.library.BookCollection
 import com.example.audiobookstreamer.ui.common.AppIcons
+import com.example.audiobookstreamer.ui.theme.tabular
 
 /**
  * Focused single-field dialog for naming a new collection or renaming an existing one.
@@ -152,7 +153,7 @@ internal fun AddToCollectionSheet(
         ) {
             Text(
                 text = heading,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.tabular(),
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
             )
 
@@ -210,7 +211,7 @@ internal fun AddToCollectionSheet(
                             )
                             Text(
                                 text = if (count == 1) "1 book" else "$count books",
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.tabular(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }

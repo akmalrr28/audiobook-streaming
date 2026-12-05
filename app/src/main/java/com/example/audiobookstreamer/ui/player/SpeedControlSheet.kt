@@ -18,8 +18,11 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.player.PlaybackSpeedConfig
+import com.example.audiobookstreamer.ui.theme.UiSansFontFamily
+import com.example.audiobookstreamer.ui.theme.tabular
 import kotlin.math.abs
 
 /**
@@ -58,7 +61,10 @@ fun SpeedControlSheet(
                 )
                 Text(
                     text = PlaybackSpeedConfig.formatSpeed(normalizedSpeed),
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontFamily = UiSansFontFamily,
+                        fontWeight = FontWeight.SemiBold
+                    ).tabular(),
                     color = MaterialTheme.colorScheme.primary
                 )
             }
@@ -72,7 +78,11 @@ fun SpeedControlSheet(
                     onClick = { onSpeedSelected(PlaybackSpeedConfig.stepDown(normalizedSpeed)) },
                     enabled = normalizedSpeed > PlaybackSpeedConfig.MIN_SPEED
                 ) {
-                    Text("-0.05")
+                    Text(
+                        text = "-0.05",
+                        style = MaterialTheme.typography.labelLarge.tabular(),
+                        maxLines = 1
+                    )
                 }
 
                 Slider(
@@ -89,7 +99,11 @@ fun SpeedControlSheet(
                     onClick = { onSpeedSelected(PlaybackSpeedConfig.stepUp(normalizedSpeed)) },
                     enabled = normalizedSpeed < PlaybackSpeedConfig.MAX_SPEED
                 ) {
-                    Text("+0.05")
+                    Text(
+                        text = "+0.05",
+                        style = MaterialTheme.typography.labelLarge.tabular(),
+                        maxLines = 1
+                    )
                 }
             }
 
@@ -103,11 +117,19 @@ fun SpeedControlSheet(
                     val isSelected = abs(normalizedSpeed - preset) < 0.01f
                     if (isSelected) {
                         Button(onClick = { onSpeedSelected(preset) }) {
-                            Text(PlaybackSpeedConfig.formatSpeed(preset))
+                            Text(
+                                text = PlaybackSpeedConfig.formatSpeed(preset),
+                                style = MaterialTheme.typography.labelLarge.tabular(),
+                                maxLines = 1
+                            )
                         }
                     } else {
                         OutlinedButton(onClick = { onSpeedSelected(preset) }) {
-                            Text(PlaybackSpeedConfig.formatSpeed(preset))
+                            Text(
+                                text = PlaybackSpeedConfig.formatSpeed(preset),
+                                style = MaterialTheme.typography.labelLarge.tabular(),
+                                maxLines = 1
+                            )
                         }
                     }
                 }
