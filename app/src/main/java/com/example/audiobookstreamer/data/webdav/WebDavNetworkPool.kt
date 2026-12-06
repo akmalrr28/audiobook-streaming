@@ -11,7 +11,9 @@ import java.util.concurrent.TimeUnit
  * sized for parallel bounded Range prefetching plus Library/Settings traffic.
  */
 object WebDavNetworkPool {
-    private val connectionPool = ConnectionPool(8, 5, TimeUnit.MINUTES)
+    // Keep idle HTTP/1.1 sockets shorter than typical home Wi-Fi NAT / CDN timeouts (~60s)
+    // so resuming after a pause never writes onto a half-open zombie TCP socket.
+    private val connectionPool = ConnectionPool(8, 45, TimeUnit.SECONDS)
 
     private val dispatcher = Dispatcher().apply {
         maxRequests = 32
@@ -24,8 +26,8 @@ object WebDavNetworkPool {
             .dispatcher(dispatcher)
             .protocols(listOf(Protocol.HTTP_1_1))
             .retryOnConnectionFailure(true)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
             .build()
     }
 }

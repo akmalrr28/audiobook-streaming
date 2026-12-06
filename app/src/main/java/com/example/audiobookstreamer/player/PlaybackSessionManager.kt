@@ -51,7 +51,8 @@ class PlaybackSessionManager(
     private val mediaCacheManager: MediaCacheManager,
     private val stateStore: PlaybackStateStore,
     private val bookCoverRepository: BookCoverRepository? = null,
-    private val headerCache: LazyMp4HeaderCache? = null
+    private val headerCache: LazyMp4HeaderCache? = null,
+    private val onLiveNotificationTick: (force: Boolean) -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -65,6 +66,7 @@ class PlaybackSessionManager(
     private var activeRelativePath: String = ""
     private var activePlaybackSpeed: Float = PlaybackSpeedConfig.DEFAULT_SPEED
     private var hasReachedReadyForCurrentBook: Boolean = false
+    private var lastPlayWhenReady: Boolean = false
     private var lastNotifiedChapterIndex: Int? = null
     private var lastKnownPositionMs: Long = 0L
     private var serviceReconnectAttempt: Int = 0
@@ -143,6 +145,11 @@ class PlaybackSessionManager(
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            Log.d(
+                TAG,
+                "onPlaybackStateChanged(state=$playbackState, playWhenReady=${exoPlayer.playWhenReady}, " +
+                    "pos=${exoPlayer.currentPosition}ms, buf=${exoPlayer.bufferedPosition}ms)"
+            )
             if (playbackState == Player.STATE_READY) {
                 hasReachedReadyForCurrentBook = true
                 serviceReconnectAttempt = 0
@@ -168,11 +175,18 @@ class PlaybackSessionManager(
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (!playWhenReady &&
+            val wasPlayWhenReady = lastPlayWhenReady
+            lastPlayWhenReady = playWhenReady
+            Log.d(
+                TAG,
+                "onPlayWhenReadyChanged(playWhenReady=$playWhenReady, was=$wasPlayWhenReady, reason=$reason, " +
+                    "state=${exoPlayer.playbackState}, pos=${exoPlayer.currentPosition}ms)"
+            )
+            if (wasPlayWhenReady &&
+                !playWhenReady &&
                 hasReachedReadyForCurrentBook &&
                 activeBookId != null &&
-                exoPlayer.playbackState != Player.STATE_ENDED &&
-                exoPlayer.playbackState != Player.STATE_IDLE &&
+                exoPlayer.playbackState == Player.STATE_READY &&
                 reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
             ) {
                 val rewindSec = PlaybackRewindConfig.clampPauseRewindSec(
@@ -197,6 +211,11 @@ class PlaybackSessionManager(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            Log.d(
+                TAG,
+                "onIsPlayingChanged(isPlaying=$isPlaying, state=${exoPlayer.playbackState}, " +
+                    "pos=${exoPlayer.currentPosition}ms, buf=${exoPlayer.bufferedPosition}ms)"
+            )
             stateStore.update {
                 it.copy(isPlaying = isPlaying)
             }
@@ -230,6 +249,7 @@ class PlaybackSessionManager(
                 updatePlayerMetrics()
                 persistProgressNow()
                 sessionPlayer.refreshChapterControls()
+                onLiveNotificationTick(true)
             }
         }
 
@@ -255,6 +275,12 @@ class PlaybackSessionManager(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            Log.e(
+                TAG,
+                "onPlayerError(code=${error.errorCodeName}, pos=${exoPlayer.currentPosition}ms, " +
+                    "msg=${error.message})",
+                error
+            )
             stopPositionTicker()
             stopAutoSaveTicker()
             persistProgressNow()
@@ -326,6 +352,7 @@ class PlaybackSessionManager(
             persistProgressWithRewindIfPlaying()
             activeBookId = null
             hasReachedReadyForCurrentBook = false
+            lastPlayWhenReady = false
             stopPositionTicker()
             stopAutoSaveTicker()
             exoPlayer.stop()
@@ -454,6 +481,7 @@ class PlaybackSessionManager(
         activeBookId = null
         activeRelativePath = ""
         hasReachedReadyForCurrentBook = false
+        lastPlayWhenReady = false
         reconnectJob?.cancel()
         reconnectJob = null
         loadJob?.cancel()
@@ -649,6 +677,7 @@ class PlaybackSessionManager(
             var tickCount = 0
             while (isActive) {
                 updatePlayerMetrics()
+                onLiveNotificationTick(false)
                 tickCount++
                 if (tickCount % 10 == 0) {
                     sessionPlayer.refreshChapterControls()

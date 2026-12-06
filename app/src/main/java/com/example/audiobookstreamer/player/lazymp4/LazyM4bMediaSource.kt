@@ -43,7 +43,8 @@ class LazyM4bMediaSource(
     private val shouldLoadChapters: (bookId: String) -> Boolean,
     private val onChaptersLoaded: (bookId: String, chapters: List<BookChapter>) -> Unit,
     private val headerCache: LazyMp4HeaderCache? = null,
-    private val onBackgroundMetadataHook: ((bookId: String, header: LazyMp4Header, reader: ByteRangeReader) -> Unit)? = null
+    private val onBackgroundMetadataHook: ((bookId: String, header: LazyMp4Header, reader: ByteRangeReader) -> Unit)? = null,
+    private val cancellableCallFactory: CancellableCallFactory? = null
 ) : CompositeMediaSource<Int>() {
 
     private val uri: Uri = requireNotNull(mediaItem.localConfiguration?.uri) {
@@ -93,7 +94,7 @@ class LazyM4bMediaSource(
         val loader = Loader("LazyM4bHeaderProbe")
         probeLoader = loader
         loader.startLoading(
-            HeaderProbeLoadable(reader),
+            HeaderProbeLoadable(reader, cancellableCallFactory),
             probeCallback,
             loadErrorHandlingPolicy.getMinimumLoadableRetryCount(C.DATA_TYPE_MEDIA)
         )
@@ -133,7 +134,8 @@ class LazyM4bMediaSource(
             sampleIndex = index,
             loadErrorHandlingPolicy = loadErrorHandlingPolicy,
             allocator = allocator,
-            onFirstAudioFrameQueued = ::triggerBackgroundChapterLoadIfNeeded
+            onFirstAudioFrameQueued = ::triggerBackgroundChapterLoadIfNeeded,
+            cancellableCallFactory = cancellableCallFactory
         )
     }
 
@@ -284,8 +286,11 @@ class LazyM4bMediaSource(
     }
 
     internal class HeaderProbeLoadable(
-        private val reader: ByteRangeReader
+        private val reader: ByteRangeReader,
+        private val cancellableCallFactory: CancellableCallFactory? = null
     ) : Loader.Loadable {
+
+        private val cancelToken = CallCancellationToken()
 
         @Volatile
         private var canceled: Boolean = false
@@ -300,10 +305,21 @@ class LazyM4bMediaSource(
 
         override fun cancelLoad() {
             canceled = true
+            cancelToken.cancel()
         }
 
         @Throws(IOException::class)
         override fun load() {
+            val factory = cancellableCallFactory
+            if (factory != null) {
+                factory.withToken(cancelToken) { loadInternal() }
+            } else {
+                loadInternal()
+            }
+        }
+
+        @Throws(IOException::class)
+        private fun loadInternal() {
             if (canceled) return
             try {
                 parsedHeader = LazyMp4HeaderParser.parse(reader)

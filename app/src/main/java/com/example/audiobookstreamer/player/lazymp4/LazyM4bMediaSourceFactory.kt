@@ -24,7 +24,8 @@ class LazyM4bMediaSourceFactory(
     private val shouldLoadChapters: (bookId: String) -> Boolean,
     private val onChaptersLoaded: (bookId: String, chapters: List<BookChapter>) -> Unit,
     private val headerCache: LazyMp4HeaderCache? = null,
-    private val onBackgroundMetadataHook: ((bookId: String, header: LazyMp4Header, reader: ByteRangeReader) -> Unit)? = null
+    private val onBackgroundMetadataHook: ((bookId: String, header: LazyMp4Header, reader: ByteRangeReader) -> Unit)? = null,
+    private val cancellableCallFactory: CancellableCallFactory? = null
 ) : MediaSource.Factory {
 
     override fun setDrmSessionManagerProvider(
@@ -64,7 +65,8 @@ class LazyM4bMediaSourceFactory(
             shouldLoadChapters = shouldLoadChapters,
             onChaptersLoaded = onChaptersLoaded,
             headerCache = headerCache,
-            onBackgroundMetadataHook = onBackgroundMetadataHook
+            onBackgroundMetadataHook = onBackgroundMetadataHook,
+            cancellableCallFactory = cancellableCallFactory
         )
     }
 }

@@ -41,7 +41,8 @@ internal class LazyM4bMediaPeriod(
     private val sampleIndex: LazyMp4SampleIndex,
     private val loadErrorHandlingPolicy: LoadErrorHandlingPolicy,
     allocator: Allocator,
-    private val onFirstAudioFrameQueued: () -> Unit
+    private val onFirstAudioFrameQueued: () -> Unit,
+    private val cancellableCallFactory: CancellableCallFactory? = null
 ) : MediaPeriod, Loader.Callback<LazyM4bMediaPeriod.AudioChunkLoadable> {
 
     private val audioFormat: Format = buildAudioFormat(sampleIndex.header.audioTrack)
@@ -169,8 +170,10 @@ internal class LazyM4bMediaPeriod(
         }
 
         if (loader.isLoading) {
+            Log.d(TAG, "seekToUs(${snappedUs / 1_000L}ms) cache miss -> canceling in-flight chunk (gen=$activeGeneration)")
             loader.cancelLoading()
         } else {
+            Log.d(TAG, "seekToUs(${snappedUs / 1_000L}ms) cache miss -> starting chunk (gen=$activeGeneration)")
             startNextChunkLoad()
         }
         return snappedUs
@@ -287,6 +290,7 @@ internal class LazyM4bMediaPeriod(
         released: Boolean
     ) {
         if (released || this.released) return
+        Log.d(TAG, "onLoadCanceled(gen=${loadable.generation}, activeGen=$activeGeneration, dur=${loadDurationMs}ms)")
         // If a seek incremented activeGeneration while this load was canceling, kick off the new target now.
         callback?.onContinueLoadingRequested(this)
     }
@@ -299,10 +303,22 @@ internal class LazyM4bMediaPeriod(
         errorCount: Int
     ): Loader.LoadErrorAction {
         if (released) return Loader.DONT_RETRY
+        val isStaleGeneration: Boolean
+        val shouldContinueNewGeneration: Boolean
         synchronized(queueLock) {
-            if (loadable.generation != activeGeneration) {
-                return Loader.DONT_RETRY
+            isStaleGeneration = loadable.generation != activeGeneration
+            shouldContinueNewGeneration = isStaleGeneration && !loadingFinished
+        }
+        if (isStaleGeneration) {
+            Log.d(
+                TAG,
+                "onLoadError for stale gen=${loadable.generation} (activeGen=$activeGeneration): " +
+                    "${error.javaClass.simpleName}; continue=$shouldContinueNewGeneration"
+            )
+            if (shouldContinueNewGeneration) {
+                callback?.onContinueLoadingRequested(this)
             }
+            return Loader.DONT_RETRY
         }
         val loadEventInfo = LoadEventInfo(
             LoadEventInfo.getNewId(),
@@ -368,6 +384,8 @@ internal class LazyM4bMediaPeriod(
         val generation: Int
     ) : Loader.Loadable {
 
+        private val cancelToken = CallCancellationToken()
+
         @Volatile
         private var canceled: Boolean = false
 
@@ -377,15 +395,33 @@ internal class LazyM4bMediaPeriod(
 
         override fun cancelLoad() {
             canceled = true
+            cancelToken.cancel()
         }
 
         @Throws(IOException::class)
         override fun load() {
-            if (canceled || isStale()) return
+            val factory = cancellableCallFactory
+            if (factory != null) {
+                factory.withToken(cancelToken) { loadInternal() }
+            } else {
+                loadInternal()
+            }
+        }
 
-            // 1. Plan a contiguous byte run of AAC samples within maxChunkBytes (lazily fetches 64 KB stsz page).
+        @Throws(IOException::class)
+        private fun loadInternal() {
+            // Reset per-attempt progress so backoff only resets when THIS attempt advances the queue.
+            queuedAnySample = false
+            val effectiveStartSample = synchronized(queueLock) {
+                if (released || canceled || generation != activeGeneration) return
+                // On retry after a mid-chunk network error, resume strictly from the next unqueued
+                // sample so SampleQueue never receives duplicate frames with backwards timestamps.
+                maxOf(startSampleIndex, nextSampleIndex)
+            }
+
+            // 1. Plan a contiguous byte run of AAC samples within maxChunkBytes (lazily fetches stsz page).
             val planned = ArrayList<SampleLocation>(256)
-            var currentIdx = startSampleIndex
+            var currentIdx = effectiveStartSample
             val totalSamples = sampleIndex.sampleCount
             if (currentIdx >= totalSamples) return
 
@@ -395,7 +431,7 @@ internal class LazyM4bMediaPeriod(
             planned.add(firstLoc)
             currentIdx++
 
-            val startStszPage = startSampleIndex / LazyMp4SampleIndex.DEFAULT_STSZ_PAGE_SAMPLES
+            val startStszPage = effectiveStartSample / LazyMp4SampleIndex.DEFAULT_STSZ_PAGE_SAMPLES
             while (currentIdx < totalSamples && !canceled && !isStale()) {
                 val nextPage = currentIdx / LazyMp4SampleIndex.DEFAULT_STSZ_PAGE_SAMPLES
                 // Avoid triggering an extra stsz page fetch mid-chunk if we already have >= 128 KB planned.

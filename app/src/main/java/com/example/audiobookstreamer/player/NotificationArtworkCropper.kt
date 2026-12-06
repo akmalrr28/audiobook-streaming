@@ -79,7 +79,7 @@ object NotificationArtworkCropper {
             dstHeight = targetHeightPx,
             verticalBias = verticalBias
         )
-        val out = Bitmap.createBitmap(targetWidthPx, targetHeightPx, Bitmap.Config.ARGB_8888)
+        val out = Bitmap.createBitmap(targetWidthPx, targetHeightPx, Bitmap.Config.RGB_565)
         val canvas = Canvas(out)
         val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 

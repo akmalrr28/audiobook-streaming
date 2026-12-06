@@ -7,6 +7,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.OptIn
@@ -42,6 +44,7 @@ class AudiobookNotificationProvider(
 ) : MediaNotification.Provider {
 
     private val appContext = context.applicationContext
+    private val powerManager = appContext.getSystemService(PowerManager::class.java)
     private val defaultProvider = DefaultMediaNotificationProvider(appContext).apply {
         setSmallIcon(R.drawable.ic_notif_headphones)
     }
@@ -50,6 +53,74 @@ class AudiobookNotificationProvider(
     private var cachedCoverPath: String? = null
     private var cachedCompactBg: Bitmap? = null
     private var cachedExpandedBg: Bitmap? = null
+
+    private data class ActiveNotificationBinding(
+        val mediaSession: MediaSession,
+        val customLayout: ImmutableList<CommandButton>,
+        val actionFactory: MediaNotification.ActionFactory,
+        val callback: MediaNotification.Provider.Callback
+    )
+
+    private var activeBinding: ActiveNotificationBinding? = null
+    private var lastPostedElapsedSec: Long = -1L
+    private var lastPostedProgressStep: Int = -1
+    private var lastPostedRealtimeMs: Long = 0L
+
+    /**
+     * Pushes a lightweight live update for the custom expanded notification progress bar & elapsed
+     * timestamp on Android <= 12 (API <= 32) while audio is actively playing and the screen is on.
+     *
+     * Media3's `MediaNotificationManager` only calls [createNotification] on discrete state/metadata
+     * events (pause, seek, chapter change), so steady playback requires pushing progress refreshes
+     * through the provider's [MediaNotification.Provider.Callback].
+     */
+    fun refreshLiveProgress(force: Boolean = false) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
+        val binding = activeBinding ?: return
+        val player = binding.mediaSession.player
+        if (!force && !player.isPlaying) return
+        if (!force && powerManager?.isInteractive == false) return
+
+        val uiState = playerStateProvider()
+        val seekerWindow = ChapterNavigator.resolveSeekerWindow(
+            chapters = uiState.chapters,
+            activeChapterIndex = uiState.activeChapterIndex,
+            totalDurationMs = uiState.durationMs
+        )
+        if (seekerWindow.durationMs <= 0L) return
+
+        val currentBookPosMs = player.currentPosition.coerceAtLeast(0L)
+        val elapsedSec = seekerWindow.positionInWindowMs(currentBookPosMs) / 1_000L
+        val progressStep = (seekerWindow.fractionForBookPosition(currentBookPosMs) * PROGRESS_MAX)
+            .toInt()
+            .coerceIn(0, PROGRESS_MAX)
+        val nowMs = SystemClock.elapsedRealtime()
+
+        if (!force && !shouldPostLiveProgressUpdate(
+                elapsedSec = elapsedSec,
+                lastPostedElapsedSec = lastPostedElapsedSec,
+                progressStep = progressStep,
+                lastPostedProgressStep = lastPostedProgressStep,
+                nowMs = nowMs,
+                lastPostedRealtimeMs = lastPostedRealtimeMs
+            )
+        ) {
+            return
+        }
+
+        val updated = buildCustomNotification(
+            mediaSession = binding.mediaSession,
+            actionFactory = binding.actionFactory
+        )
+        binding.callback.onNotificationChanged(updated)
+    }
+
+    fun clearLiveBinding() {
+        activeBinding = null
+        lastPostedElapsedSec = -1L
+        lastPostedProgressStep = -1
+        lastPostedRealtimeMs = 0L
+    }
 
     override fun createNotification(
         mediaSession: MediaSession,
@@ -66,6 +137,19 @@ class AudiobookNotificationProvider(
             )
         }
 
+        activeBinding = ActiveNotificationBinding(
+            mediaSession = mediaSession,
+            customLayout = customLayout,
+            actionFactory = actionFactory,
+            callback = onNotificationChangedCallback
+        )
+        return buildCustomNotification(mediaSession, actionFactory)
+    }
+
+    private fun buildCustomNotification(
+        mediaSession: MediaSession,
+        actionFactory: MediaNotification.ActionFactory
+    ): MediaNotification {
         ensureNotificationChannel()
 
         val player = mediaSession.player
@@ -95,6 +179,11 @@ class AudiobookNotificationProvider(
         val chapterElapsedMs = seekerWindow.positionInWindowMs(currentBookPosMs)
         val chapterDurationMs = seekerWindow.durationMs
         val chapterProgressFraction = seekerWindow.fractionForBookPosition(currentBookPosMs)
+        val progressStep = (chapterProgressFraction * PROGRESS_MAX).toInt().coerceIn(0, PROGRESS_MAX)
+
+        lastPostedElapsedSec = chapterElapsedMs / 1_000L
+        lastPostedProgressStep = progressStep
+        lastPostedRealtimeMs = SystemClock.elapsedRealtime()
 
         val prevIntent = actionFactory.createMediaActionPendingIntent(
             mediaSession,
@@ -158,7 +247,7 @@ class AudiobookNotificationProvider(
                 setProgressBar(
                     R.id.notif_progress_bar,
                     PROGRESS_MAX,
-                    (chapterProgressFraction * PROGRESS_MAX).toInt().coerceIn(0, PROGRESS_MAX),
+                    progressStep,
                     false
                 )
             } else {
@@ -258,14 +347,30 @@ class AudiobookNotificationProvider(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val CHANNEL_ID = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
         const val CHANNEL_NAME = "Audiobook playback"
         const val PROGRESS_MAX = 1000
-        // Match real Android notification banner aspect ratios (360dp x 64dp and 360dp x 164dp).
-        const val COMPACT_BG_WIDTH_PX = 720
-        const val COMPACT_BG_HEIGHT_PX = 128
-        const val EXPANDED_BG_WIDTH_PX = 720
-        const val EXPANDED_BG_HEIGHT_PX = 328
+        const val MIN_LIVE_UPDATE_INTERVAL_MS = 900L
+        // Match real Android notification banner aspect ratios (360dp x 64dp and 360dp x 164dp)
+        // in compact RGB_565 (~370 KB combined) so 1 Hz live progress updates stay lightweight over Binder.
+        const val COMPACT_BG_WIDTH_PX = 540
+        const val COMPACT_BG_HEIGHT_PX = 96
+        const val EXPANDED_BG_WIDTH_PX = 540
+        const val EXPANDED_BG_HEIGHT_PX = 246
+
+        internal fun shouldPostLiveProgressUpdate(
+            elapsedSec: Long,
+            lastPostedElapsedSec: Long,
+            progressStep: Int,
+            lastPostedProgressStep: Int,
+            nowMs: Long,
+            lastPostedRealtimeMs: Long
+        ): Boolean {
+            if (elapsedSec == lastPostedElapsedSec && progressStep == lastPostedProgressStep) {
+                return false
+            }
+            return (nowMs - lastPostedRealtimeMs) >= MIN_LIVE_UPDATE_INTERVAL_MS
+        }
     }
 }

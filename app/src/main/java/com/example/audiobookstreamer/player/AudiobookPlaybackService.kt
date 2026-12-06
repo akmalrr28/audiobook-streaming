@@ -24,6 +24,7 @@ class AudiobookPlaybackService : MediaSessionService() {
 
     private var sessionManager: PlaybackSessionManager? = null
     private var mediaSession: MediaSession? = null
+    private var notificationProvider: AudiobookNotificationProvider? = null
 
     private val sessionCallback = object : MediaSession.Callback {
         override fun onConnect(
@@ -93,14 +94,14 @@ class AudiobookPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val app = application as AudiobookApplication
-        setMediaNotificationProvider(
-            AudiobookNotificationProvider(
-                context = this,
-                bookCoverRepository = app.bookCoverRepository,
-                playerStateProvider = { app.playbackStateStore.current },
-                settingsProvider = { app.latestSettings }
-            )
+        val provider = AudiobookNotificationProvider(
+            context = this,
+            bookCoverRepository = app.bookCoverRepository,
+            playerStateProvider = { app.playbackStateStore.current },
+            settingsProvider = { app.latestSettings }
         )
+        notificationProvider = provider
+        setMediaNotificationProvider(provider)
         val manager = PlaybackSessionManager(
             context = this,
             settingsRepository = app.settingsRepository,
@@ -110,7 +111,8 @@ class AudiobookPlaybackService : MediaSessionService() {
             mediaCacheManager = app.mediaCacheManager,
             stateStore = app.playbackStateStore,
             bookCoverRepository = app.bookCoverRepository,
-            headerCache = app.mp4HeaderCache
+            headerCache = app.mp4HeaderCache,
+            onLiveNotificationTick = { force -> provider.refreshLiveProgress(force = force) }
         )
         sessionManager = manager
 
@@ -148,6 +150,8 @@ class AudiobookPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        notificationProvider?.clearLiveBinding()
+        notificationProvider = null
         mediaSession?.release()
         mediaSession = null
         sessionManager?.release()
