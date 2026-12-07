@@ -133,4 +133,42 @@ class WebDavPropfindParserTest {
         assertEquals("SciFi", items[0].name)
         assertEquals("https://app.koofr.net/dav/Koofr/SciFi/", items[0].url)
     }
+
+    @Test
+    fun parsesM4aMp4AndMp3FilesWhileSkippingUnsupportedFormats() {
+        val requestUrl = "https://app.koofr.net/dav/Koofr/Normal%20People/".toHttpUrl()
+        val xml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <D:multistatus xmlns:D="DAV:">
+              <D:response>
+                <D:href>/dav/Koofr/Normal%20People/</D:href>
+                <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+              </D:response>
+              <D:response>
+                <D:href>/dav/Koofr/Normal%20People/Normal%20People-Cover.jpg</D:href>
+                <D:propstat><D:prop><D:resourcetype/><D:getcontentlength>126657</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+              </D:response>
+              <D:response>
+                <D:href>/dav/Koofr/Normal%20People/Normal%20People-Part01.mp3</D:href>
+                <D:propstat><D:prop><D:resourcetype/><D:getcontentlength>35268816</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+              </D:response>
+              <D:response>
+                <D:href>/dav/Koofr/Normal%20People/Bonus%20Essay.M4A</D:href>
+                <D:propstat><D:prop><D:resourcetype/><D:getcontentlength>12345678</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+              </D:response>
+              <D:response>
+                <D:href>/dav/Koofr/Normal%20People/Interview.mp4</D:href>
+                <D:propstat><D:prop><D:resourcetype/><D:getcontentlength>8765432</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+              </D:response>
+              <D:response>
+                <D:href>/dav/Koofr/Normal%20People/Ignored.flac</D:href>
+                <D:propstat><D:prop><D:resourcetype/><D:getcontentlength>50000000</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+              </D:response>
+            </D:multistatus>
+        """.trimIndent()
+
+        val items = WebDavPropfindParser.parse(xml.byteInputStream(), requestUrl, baseUrl)
+
+        assertEquals(listOf("Bonus Essay.M4A", "Interview.mp4", "Normal People-Part01.mp3"), items.map { it.name })
+    }
 }

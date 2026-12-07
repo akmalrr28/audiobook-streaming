@@ -210,7 +210,7 @@ fun LibraryScreen(
                 }
                 LibraryEmptyState(
                     title = "No audiobooks found",
-                    subtitle = "No .m4b files were found in your WebDAV storage.",
+                    subtitle = "No supported audiobooks (.m4b, .m4a, .mp4, .mp3) were found in your WebDAV storage.",
                     actionLabel = "Refresh",
                     onAction = onRefresh,
                     modifier = Modifier.fillMaxSize()
@@ -1015,7 +1015,7 @@ private fun LibraryWelcomeSetupState(
                     style = MaterialTheme.typography.titleLarge
                 )
                 Text(
-                    text = "Sign in to Koofr, Nextcloud, or any WebDAV server to stream your DRM-free .m4b audiobooks without filling your phone storage.",
+                    text = "Sign in to Koofr, Nextcloud, or any WebDAV server to stream your DRM-free audiobooks without filling your phone storage.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

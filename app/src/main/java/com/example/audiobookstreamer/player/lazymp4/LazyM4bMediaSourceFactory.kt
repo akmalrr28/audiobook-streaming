@@ -10,6 +10,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.example.audiobookstreamer.data.model.BookChapter
+import com.example.audiobookstreamer.data.model.SupportedAudioFormats
 
 /**
  * [MediaSource.Factory] that routes `.m4b`/`.m4a`/`.mp4` HTTP(S) items through
@@ -50,10 +51,10 @@ class LazyM4bMediaSourceFactory(
         val uri = mediaItem.localConfiguration?.uri ?: return fallbackSource
         val scheme = uri.scheme?.lowercase()
         val path = uri.encodedPath?.lowercase().orEmpty()
-        val isHttpM4b = (scheme == "http" || scheme == "https") &&
-            (path.endsWith(".m4b") || path.endsWith(".m4a") || path.endsWith(".mp4"))
+        val isHttpMp4 = (scheme == "http" || scheme == "https") &&
+            SupportedAudioFormats.isMp4Container(path)
 
-        if (!isHttpM4b) {
+        if (!isHttpMp4) {
             return fallbackSource
         }
 

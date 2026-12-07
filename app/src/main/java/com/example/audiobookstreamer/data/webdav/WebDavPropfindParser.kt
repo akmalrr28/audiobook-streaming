@@ -1,5 +1,6 @@
 package com.example.audiobookstreamer.data.webdav
 
+import com.example.audiobookstreamer.data.model.SupportedAudioFormats
 import com.example.audiobookstreamer.data.model.WebDavItem
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -54,7 +55,7 @@ object WebDavPropfindParser {
                 ?: itemSegments.lastOrNull()
                 ?: continue
 
-            if (!isDirectory && !displayName.endsWith(".m4b", ignoreCase = true)) {
+            if (!isDirectory && !SupportedAudioFormats.isSupportedAudioFile(displayName)) {
                 continue
             }
 

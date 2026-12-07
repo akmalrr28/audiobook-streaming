@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
+import com.example.audiobookstreamer.data.model.SupportedAudioFormats
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.webdav.WebDavNetworkPool
 import com.example.audiobookstreamer.player.BasicAuthInterceptor
@@ -120,6 +121,26 @@ class BookCoverRepository(
     }
 
     /**
+     * Persists cover artwork extracted directly from Media3 track metadata (e.g. MP3 ID3 `APIC`)
+     * without issuing any additional network request.
+     */
+    suspend fun saveEmbeddedCoverIfMissing(
+        bookId: String,
+        imageBytes: ByteArray
+    ): String? = withContext(Dispatchers.IO) {
+        if (bookId.isBlank() || imageBytes.isEmpty()) return@withContext null
+        val targetFile = coverFileFor(bookId)
+        if (targetFile.isFile && targetFile.length() > 0L) {
+            _coverPaths.update { it + (bookId to targetFile.absolutePath) }
+            return@withContext targetFile.absolutePath
+        }
+        val savedPath = decodeDownsampleAndSave(imageBytes, targetFile) ?: return@withContext null
+        _coverPaths.update { it + (bookId to savedPath) }
+        Log.i(TAG, "Cached embedded cover thumbnail (${targetFile.length() / 1024} KB) from playback metadata")
+        savedPath
+    }
+
+    /**
      * Sequentially fetches missing cover thumbnails for [bookIds] over the shared HTTP/1.1 WebDAV
      * pool, yielding cleanly if playback becomes busy.
      */
@@ -132,6 +153,7 @@ class BookCoverRepository(
 
         val pending = bookIds.distinct().filter { id ->
             id.isNotBlank() &&
+                SupportedAudioFormats.isMp4Container(id) &&
                 !hasCachedCover(id) &&
                 synchronized(missingCoverBooks) { id !in missingCoverBooks }
         }

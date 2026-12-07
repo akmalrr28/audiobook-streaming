@@ -254,12 +254,22 @@ class PlaybackSessionManager(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            val bookId = activeBookId
+            val coverRepo = bookCoverRepository
+            if (bookId != null && coverRepo != null && !coverRepo.hasCachedCover(bookId)) {
+                val embeddedCover = EmbeddedChapterExtractor.extractEmbeddedCoverBytes(tracks)
+                if (embeddedCover != null) {
+                    scope.launch(NonCancellable) {
+                        coverRepo.saveEmbeddedCoverIfMissing(bookId, embeddedCover)
+                    }
+                }
+            }
+
             val durationMs = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
                 ?: stateStore.current.durationMs
             val extracted = EmbeddedChapterExtractor.extractFromTracks(tracks, durationMs)
             if (extracted.isNotEmpty()) {
                 applyChapters(extracted)
-                val bookId = activeBookId
                 if (bookId != null && extracted != persistedChaptersSignature) {
                     persistedChaptersSignature = extracted
                     scope.launch(NonCancellable) {
@@ -784,7 +794,7 @@ class PlaybackSessionManager(
             return when (cause.responseCode) {
                 401 -> "Sign-in failed (HTTP 401). Check your username and password in Settings."
                 403 -> "Access denied for this file (HTTP 403)."
-                404 -> "Couldn't find this .m4b file on the server (HTTP 404)."
+                404 -> "Couldn't find this audio file on the server (HTTP 404)."
                 else -> "The server returned an error (HTTP ${cause.responseCode})."
             }
         }
