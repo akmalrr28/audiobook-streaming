@@ -200,7 +200,8 @@ class PlaybackSessionManager(
                         val target = PlaybackPositionHelper.computeSkipTargetMs(
                             currentPositionMs = currentPos,
                             deltaMs = -(rewindSec * 1_000L),
-                            durationMs = duration
+                            durationMs = duration,
+                            chapters = stateStore.current.chapters
                         )
                         if (target < currentPos) {
                             exoPlayer.seekTo(target)
@@ -534,7 +535,8 @@ class PlaybackSessionManager(
                 val rewoundPos = PlaybackPositionHelper.computeSkipTargetMs(
                     currentPositionMs = currentPos,
                     deltaMs = -(rewindSec * 1_000L),
-                    durationMs = duration
+                    durationMs = duration,
+                    chapters = stateStore.current.chapters
                 )
                 persistProgressNow(positionOverrideMs = rewoundPos)
                 return
@@ -676,8 +678,10 @@ class PlaybackSessionManager(
         val target = PlaybackPositionHelper.computeSkipTargetMs(
             currentPositionMs = currentPos,
             deltaMs = deltaMs,
-            durationMs = duration
+            durationMs = duration,
+            chapters = stateStore.current.chapters
         )
+        if (kotlin.math.abs(target - currentPos) < 50L) return
         exoPlayer.seekTo(target)
     }
 

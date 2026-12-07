@@ -1,5 +1,6 @@
 package com.example.audiobookstreamer.player
 
+import com.example.audiobookstreamer.data.model.BookChapter
 import kotlin.math.roundToInt
 
 /**
@@ -44,18 +45,44 @@ object PlaybackRewindConfig {
 object PlaybackPositionHelper {
     const val SKIP_BACK_MS: Long = -(PlaybackRewindConfig.DEFAULT_SKIP_BACK_SEC * 1_000L)
     const val SKIP_FORWARD_MS: Long = PlaybackRewindConfig.DEFAULT_SKIP_FORWARD_SEC * 1_000L
+    // AAC frame snapping in LazyM4bMediaPeriod can land up to ~23ms before a chapter boundary;
+    // bias boundary lookup slightly forward so rewinding at 00:00 stays in the current chapter.
+    private const val CHAPTER_BOUNDARY_SNAP_TOLERANCE_MS: Long = 50L
 
     fun computeSkipTargetMs(
         currentPositionMs: Long,
         deltaMs: Long,
-        durationMs: Long
+        durationMs: Long,
+        chapters: List<BookChapter> = emptyList()
     ): Long {
         val safeCurrent = currentPositionMs.coerceAtLeast(0L)
+        if (deltaMs == 0L) {
+            return if (durationMs > 0L) safeCurrent.coerceAtMost(durationMs) else safeCurrent
+        }
+
         val rawTarget = (safeCurrent + deltaMs).coerceAtLeast(0L)
-        return if (durationMs > 0L) {
-            rawTarget.coerceAtMost(durationMs)
+        val bookClamped = if (durationMs > 0L) rawTarget.coerceAtMost(durationMs) else rawTarget
+
+        if (chapters.isEmpty()) return bookClamped
+
+        val lookupPos = if (durationMs > 0L) {
+            (safeCurrent + CHAPTER_BOUNDARY_SNAP_TOLERANCE_MS).coerceAtMost(durationMs)
         } else {
-            rawTarget
+            safeCurrent + CHAPTER_BOUNDARY_SNAP_TOLERANCE_MS
+        }
+        val activeIdx = ChapterNavigator.findActiveChapterIndex(chapters, lookupPos) ?: return bookClamped
+        return if (deltaMs < 0L) {
+            // Rewind clamps at the start of the active chapter instead of crossing into the previous chapter.
+            val chapterStartMs = chapters[activeIdx].startMs.coerceAtLeast(0L)
+            bookClamped.coerceAtLeast(chapterStartMs)
+        } else {
+            // Forward snaps to the start (00:00) of the next chapter when crossing a chapter boundary.
+            val nextChapterStartMs = chapters.getOrNull(activeIdx + 1)?.startMs
+            if (nextChapterStartMs != null && bookClamped > nextChapterStartMs) {
+                nextChapterStartMs
+            } else {
+                bookClamped
+            }
         }
     }
 }

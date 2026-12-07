@@ -145,8 +145,10 @@ class PlayerViewModel(
             val target = PlaybackPositionHelper.computeSkipTargetMs(
                 currentPositionMs = currentPos,
                 deltaMs = deltaMs,
-                durationMs = duration
+                durationMs = duration,
+                chapters = playerState.value.chapters
             )
+            if (kotlin.math.abs(target - currentPos) < 50L) return@withController
             controller.seekTo(target)
         }
     }
