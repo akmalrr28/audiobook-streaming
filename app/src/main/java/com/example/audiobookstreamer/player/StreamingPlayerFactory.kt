@@ -10,11 +10,7 @@ import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioOffloadSupport
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mp3.Mp3Extractor
@@ -116,29 +112,11 @@ object StreamingPlayerFactory {
             .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
             .build()
 
-        // Route decoded PCM as 32-bit float through Android's standard shared MIXER thread,
-        // bypassing OEM direct_pcm / compress-offload-playback2 paths that deadlock audioserver
-        // over Bluetooth A2DP + 2.4 GHz Wi-Fi on Qualcomm/ColorOS devices.
-        val renderersFactory = object : DefaultRenderersFactory(context) {
-            override fun buildAudioSink(
-                context: Context,
-                enableFloatOutput: Boolean,
-                enableAudioTrackPlaybackParams: Boolean
-            ): AudioSink {
-                return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(true)
-                    .setEnableAudioTrackPlaybackParams(false)
-                    .setAudioProcessorChain(MixerSafeAudioProcessorChain())
-                    .setAudioOffloadSupportProvider { _, _ -> AudioOffloadSupport.DEFAULT_UNSUPPORTED }
-                    .build()
-            }
-        }
-
         // Use WAKE_MODE_LOCAL (CPU PARTIAL_WAKE_LOCK) rather than WAKE_MODE_NETWORK so Android 10
         // Qualcomm/ColorOS devices do not hold deprecated WIFI_MODE_FULL_HIGH_PERF WifiLocks that
         // starve shared 2.4 GHz Bluetooth A2DP radio slots while AudiobookPlaybackService is
         // already running as a foreground MediaSessionService.
-        return ExoPlayer.Builder(context, renderersFactory)
+        return ExoPlayer.Builder(context)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
