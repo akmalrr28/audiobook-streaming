@@ -30,10 +30,13 @@ class AudiobookLoadErrorHandlingPolicy(
             isPermanentError = permanent
         )
         if (delayMs != C.TIME_UNSET) {
+            val rootCause = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }.last()
             Log.w(
                 TAG,
                 "Transient load error (attempt=${loadErrorInfo.errorCount}, " +
-                    "type=${loadErrorInfo.exception.javaClass.simpleName}); retrying in ${delayMs}ms"
+                    "type=${loadErrorInfo.exception.javaClass.simpleName}, " +
+                    "cause=${rootCause.javaClass.simpleName}: ${rootCause.message}); " +
+                    "retrying in ${delayMs}ms"
             )
             onTransientError(loadErrorInfo.errorCount, delayMs)
         }
