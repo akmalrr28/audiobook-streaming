@@ -204,7 +204,8 @@ fun PlayerScreen(
                             rawTitle = activeChapter.title
                         )
                     }
-                    if (formattedChapter.distinctTitle != null) {
+                    val distinctTitle = formattedChapter.distinctTitle
+                    if (distinctTitle != null) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -218,7 +219,7 @@ fun PlayerScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = formattedChapter.distinctTitle,
+                                text = distinctTitle,
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontWeight = FontWeight.Medium
                                 ),

@@ -50,7 +50,8 @@ class SettingsRepository(
             skipForwardSeconds = PlaybackRewindConfig.clampSkipSec(
                 prefs[KEY_SKIP_FORWARD_SECONDS] ?: PlaybackRewindConfig.DEFAULT_SKIP_FORWARD_SEC
             ),
-            appTheme = AppTheme.fromStorageId(prefs[KEY_APP_THEME])
+            appTheme = AppTheme.fromStorageId(prefs[KEY_APP_THEME]),
+            progressSyncEnabled = prefs[KEY_PROGRESS_SYNC_ENABLED] ?: true
         )
     }
 
@@ -114,6 +115,12 @@ class SettingsRepository(
         }
     }
 
+    suspend fun saveProgressSyncEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_PROGRESS_SYNC_ENABLED] = enabled
+        }
+    }
+
     private companion object {
         val KEY_BASE_URL = stringPreferencesKey("webdav_base_url")
         val KEY_USERNAME = stringPreferencesKey("webdav_username")
@@ -125,5 +132,6 @@ class SettingsRepository(
         val KEY_SKIP_BACK_SECONDS = intPreferencesKey("skip_back_seconds")
         val KEY_SKIP_FORWARD_SECONDS = intPreferencesKey("skip_forward_seconds")
         val KEY_APP_THEME = stringPreferencesKey("app_theme")
+        val KEY_PROGRESS_SYNC_ENABLED = booleanPreferencesKey("progress_sync_enabled")
     }
 }

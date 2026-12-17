@@ -1,6 +1,13 @@
 package com.example.audiobookstreamer
 
 import android.app.Application
+import android.os.Build
+import android.util.Log
+import com.example.audiobookstreamer.core.CoreLogger
+import com.example.audiobookstreamer.data.db.RoomProgressStoreAdapter
+import com.example.audiobookstreamer.data.sync.WebDavProgressSyncManager
+import kotlinx.coroutines.flow.first
+import java.io.File
 import com.example.audiobookstreamer.data.db.AppDatabase
 import com.example.audiobookstreamer.data.library.BookCoverRepository
 import com.example.audiobookstreamer.data.library.LibraryCollectionRepository
@@ -74,7 +81,31 @@ class AudiobookApplication : Application() {
     }
 
     val mp4HeaderCache by lazy {
-        LazyMp4HeaderCache(applicationContext)
+        LazyMp4HeaderCache(File(applicationContext.filesDir, LazyMp4HeaderCache.DIR_NAME))
+    }
+
+    val roomProgressStore by lazy {
+        RoomProgressStoreAdapter(database.bookProgressDao())
+    }
+
+    val progressSyncManager by lazy {
+        WebDavProgressSyncManager(deviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android")
+    }
+
+    suspend fun syncProgressWithWebDav(
+        pushIfDirty: Boolean,
+        forcePull: Boolean = false
+    ): Result<Int> {
+        val settings = latestSettings
+        if (!settings.progressSyncEnabled || !settings.hasCredentials) return Result.success(0)
+        val catalog = runCatching { libraryCollectionRepository.observeCachedBooks().first() }.getOrDefault(emptyList())
+        return progressSyncManager.sync(
+            settings = settings,
+            progressStore = roomProgressStore,
+            knownCatalogBooks = catalog,
+            pushIfDirty = pushIfDirty,
+            forcePull = forcePull
+        )
     }
 
     @Volatile
@@ -83,10 +114,23 @@ class AudiobookApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CoreLogger.sink = { level, tag, message, throwable ->
+            when (level) {
+                CoreLogger.Level.DEBUG -> Log.d(tag, message, throwable)
+                CoreLogger.Level.INFO -> Log.i(tag, message, throwable)
+                CoreLogger.Level.WARN -> Log.w(tag, message, throwable)
+                CoreLogger.Level.ERROR -> Log.e(tag, message, throwable)
+            }
+        }
         var lastPreloadActive: Boolean? = null
+        var didInitialSyncPull = false
         appScope.launch {
             settingsRepository.settingsFlow.collect { settings ->
                 latestSettings = settings
+                if (!didInitialSyncPull && settings.hasCredentials && settings.progressSyncEnabled) {
+                    didInitialSyncPull = true
+                    appScope.launch { runCatching { syncProgressWithWebDav(pushIfDirty = false) } }
+                }
                 val status = playbackStateStore.current.status
                 val isPlayerActive = status == PlaybackStatus.LOADING ||
                     status == PlaybackStatus.BUFFERING ||

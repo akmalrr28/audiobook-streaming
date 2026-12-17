@@ -103,6 +103,8 @@ fun SettingsScreen(
     onSkipForwardChange: (Int) -> Unit = {},
     onSkipForwardCommitted: () -> Unit = {},
     onClearCacheClick: () -> Unit,
+    onProgressSyncChange: (Boolean) -> Unit = {},
+    onSyncNowClick: () -> Unit = {},
     bottomContentPadding: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
@@ -141,7 +143,9 @@ fun SettingsScreen(
                 onUsernameChange = onUsernameChange,
                 onPasswordChange = onPasswordChange,
                 onTestConnectionClick = onTestConnectionClick,
-                onSaveClick = onSaveClick
+                onSaveClick = onSaveClick,
+                onProgressSyncChange = onProgressSyncChange,
+                onSyncNowClick = onSyncNowClick
             )
             SettingsSection.APPEARANCE -> AppearanceSettingsPage(
                 selectedTheme = formState.appTheme,
@@ -339,7 +343,9 @@ private fun WebDavSettingsPage(
     onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
     onTestConnectionClick: () -> Unit,
-    onSaveClick: () -> Unit
+    onSaveClick: () -> Unit,
+    onProgressSyncChange: (Boolean) -> Unit,
+    onSyncNowClick: () -> Unit
 ) {
     var passwordVisible by remember { mutableStateOf(false) }
     var showSetupHelp by rememberSaveable { mutableStateOf(false) }
@@ -475,6 +481,62 @@ private fun WebDavSettingsPage(
                     }
                 )
             }
+        }
+
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 8.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Sync progress via WebDAV",
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Text(
+                    text = "Shares listening progress and speed with Windows using .audiobook-streamer/progress-sync.json.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = formState.progressSyncEnabled,
+                onCheckedChange = onProgressSyncChange
+            )
+        }
+
+        OutlinedButton(
+            onClick = onSyncNowClick,
+            enabled = formState.progressSyncEnabled &&
+                !formState.isSyncingProgress &&
+                formState.username.isNotBlank() &&
+                formState.password.isNotBlank(),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (formState.isSyncingProgress) "Syncing..." else "Sync Progress Now")
+        }
+
+        val syncMsg = formState.syncFeedbackMessage
+        if (syncMsg != null) {
+            Text(
+                text = syncMsg,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (formState.isSyncError) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.primary
+                }
+            )
         }
     }
 }

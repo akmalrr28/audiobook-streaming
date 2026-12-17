@@ -1,0 +1,37 @@
+package com.example.audiobookstreamer.desktop.data
+
+import java.io.File
+
+/**
+ * Resolves per-user Windows storage directories under `%LOCALAPPDATA%\AudiobookStreamer\`
+ * (or `~/.local/share/AudiobookStreamer` on non-Windows hosts).
+ */
+class DesktopAppPaths(
+    val rootDir: File = defaultRootDir()
+) {
+    val databaseFile: File get() = File(rootDir, "audiobook_streamer.db")
+    val settingsFile: File get() = File(rootDir, "settings.json")
+    val windowStateFile: File get() = File(rootDir, "window_state.json")
+    val logFile: File get() = File(rootDir, "desktop.log")
+    val audioCacheDir: File get() = File(File(rootDir, "cache"), "audio")
+    val mp4HeadersDir: File get() = File(rootDir, "mp4_headers")
+    val bookCoversDir: File get() = File(rootDir, "book_covers")
+
+    fun ensureDirectories() {
+        rootDir.mkdirs()
+        audioCacheDir.mkdirs()
+        mp4HeadersDir.mkdirs()
+        bookCoversDir.mkdirs()
+    }
+
+    companion object {
+        fun defaultRootDir(): File {
+            val localAppData = System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() }
+            if (localAppData != null) {
+                return File(localAppData, "AudiobookStreamer")
+            }
+            val userHome = System.getProperty("user.home") ?: "."
+            return File(File(userHome, ".local/share"), "AudiobookStreamer")
+        }
+    }
+}

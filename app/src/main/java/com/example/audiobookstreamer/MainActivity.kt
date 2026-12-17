@@ -32,7 +32,8 @@ class MainActivity : ComponentActivity() {
             app.progressRepository,
             app.libraryCollectionRepository,
             app.bookCoverRepository,
-            app.chapterCacheRepository
+            app.chapterCacheRepository,
+            onSyncProgress = { app.syncProgressWithWebDav(pushIfDirty = true, forcePull = true) }
         )
     }
 
@@ -40,7 +41,9 @@ class MainActivity : ComponentActivity() {
         SettingsViewModel.Factory(
             app.settingsRepository,
             app.mediaCacheManager,
-            app.webDavClient
+            app.webDavClient,
+            app.progressSyncManager.state,
+            syncNowAction = { app.syncProgressWithWebDav(pushIfDirty = true, forcePull = true) }
         )
     }
 

@@ -11,15 +11,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 
 /**
- * Domain model representing a user-created local collection and the set of book IDs inside it.
- */
-data class BookCollection(
-    val id: Long,
-    val name: String,
-    val bookIds: Set<String>
-)
-
-/**
  * Coordinates the cached flat .m4b catalog and local-only user collections in Room.
  * Never mutates folders or files on the remote WebDAV server.
  */

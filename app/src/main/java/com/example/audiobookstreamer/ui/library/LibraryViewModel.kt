@@ -32,7 +32,8 @@ class LibraryViewModel(
     private val progressRepository: ProgressRepository,
     private val collectionRepository: LibraryCollectionRepository,
     private val coverRepository: BookCoverRepository,
-    private val chapterCacheRepository: ChapterCacheRepository? = null
+    private val chapterCacheRepository: ChapterCacheRepository? = null,
+    private val onSyncProgress: suspend () -> Unit = {}
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LibraryUiState())
@@ -109,6 +110,7 @@ class LibraryViewModel(
     fun refresh() {
         coverRepository.clearMissingMarkers()
         syncLibrary(latestSettings)
+        viewModelScope.launch { runCatching { onSyncProgress() } }
     }
 
     private fun scheduleCoverPrefetch(bookUrls: List<String>) {
@@ -355,7 +357,8 @@ class LibraryViewModel(
         private val progressRepository: ProgressRepository,
         private val collectionRepository: LibraryCollectionRepository,
         private val coverRepository: BookCoverRepository,
-        private val chapterCacheRepository: ChapterCacheRepository? = null
+        private val chapterCacheRepository: ChapterCacheRepository? = null,
+        private val onSyncProgress: suspend () -> Unit = {}
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -365,7 +368,8 @@ class LibraryViewModel(
                 progressRepository,
                 collectionRepository,
                 coverRepository,
-                chapterCacheRepository
+                chapterCacheRepository,
+                onSyncProgress
             ) as T
         }
     }

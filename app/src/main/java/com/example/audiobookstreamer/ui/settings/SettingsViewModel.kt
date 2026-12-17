@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
+import com.example.audiobookstreamer.data.sync.SyncState
 import com.example.audiobookstreamer.data.webdav.WebDavClient
 import com.example.audiobookstreamer.player.CacheConfig
 import com.example.audiobookstreamer.player.MediaCacheManager
@@ -32,6 +33,10 @@ data class SettingsFormState(
     val skipBackSeconds: Int = PlaybackRewindConfig.DEFAULT_SKIP_BACK_SEC,
     val skipForwardSeconds: Int = PlaybackRewindConfig.DEFAULT_SKIP_FORWARD_SEC,
     val appTheme: AppTheme = AppTheme.DEFAULT,
+    val progressSyncEnabled: Boolean = true,
+    val isSyncingProgress: Boolean = false,
+    val syncFeedbackMessage: String? = null,
+    val isSyncError: Boolean = false,
     val currentCacheBytes: Long = 0L,
     val isSaving: Boolean = false,
     val isTestingConnection: Boolean = false,
@@ -48,7 +53,9 @@ data class SettingsFormState(
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
     private val mediaCacheManager: MediaCacheManager,
-    private val webDavClient: WebDavClient
+    private val webDavClient: WebDavClient,
+    private val syncStateFlow: StateFlow<SyncState>? = null,
+    private val syncNowAction: suspend () -> Result<Int> = { Result.success(0) }
 ) : ViewModel() {
 
     private val _formState = MutableStateFlow(SettingsFormState())
@@ -67,8 +74,20 @@ class SettingsViewModel(
                     pauseRewindSeconds = saved.pauseRewindSeconds,
                     skipBackSeconds = saved.skipBackSeconds,
                     skipForwardSeconds = saved.skipForwardSeconds,
-                    appTheme = saved.appTheme
+                    appTheme = saved.appTheme,
+                    progressSyncEnabled = saved.progressSyncEnabled
                 )
+            }
+        }
+        if (syncStateFlow != null) {
+            viewModelScope.launch {
+                syncStateFlow.collect { state ->
+                    if (state is SyncState.Syncing) {
+                        _formState.update { it.copy(isSyncingProgress = true) }
+                    } else {
+                        _formState.update { it.copy(isSyncingProgress = false) }
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -125,6 +144,54 @@ class SettingsViewModel(
         _formState.update { it.copy(appTheme = theme) }
         viewModelScope.launch {
             settingsRepository.saveAppTheme(theme)
+        }
+    }
+
+    fun onProgressSyncChange(enabled: Boolean) {
+        _formState.update {
+            it.copy(
+                progressSyncEnabled = enabled,
+                syncFeedbackMessage = if (enabled) "Cross-device sync enabled." else "Cross-device sync disabled.",
+                isSyncError = false
+            )
+        }
+        viewModelScope.launch {
+            settingsRepository.saveProgressSyncEnabled(enabled)
+            if (enabled) {
+                syncProgressNow()
+            }
+        }
+    }
+
+    fun syncProgressNow() {
+        val current = _formState.value
+        if (!current.progressSyncEnabled) return
+        viewModelScope.launch {
+            _formState.update {
+                it.copy(isSyncingProgress = true, syncFeedbackMessage = null, isSyncError = false)
+            }
+            val result = syncNowAction()
+            result.fold(
+                onSuccess = { updated ->
+                    val msg = when {
+                        updated == 1 -> "Synced. Updated 1 book from WebDAV."
+                        updated > 1 -> "Synced. Updated $updated books from WebDAV."
+                        else -> "Synced. Progress is up to date."
+                    }
+                    _formState.update {
+                        it.copy(isSyncingProgress = false, syncFeedbackMessage = msg, isSyncError = false)
+                    }
+                },
+                onFailure = { err ->
+                    _formState.update {
+                        it.copy(
+                            isSyncingProgress = false,
+                            syncFeedbackMessage = err.message ?: "Couldn't sync progress with WebDAV.",
+                            isSyncError = true
+                        )
+                    }
+                }
+            )
         }
     }
 
@@ -313,11 +380,19 @@ class SettingsViewModel(
     class Factory(
         private val settingsRepository: SettingsRepository,
         private val mediaCacheManager: MediaCacheManager,
-        private val webDavClient: WebDavClient
+        private val webDavClient: WebDavClient,
+        private val syncStateFlow: StateFlow<SyncState>? = null,
+        private val syncNowAction: suspend () -> Result<Int> = { Result.success(0) }
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SettingsViewModel(settingsRepository, mediaCacheManager, webDavClient) as T
+            return SettingsViewModel(
+                settingsRepository,
+                mediaCacheManager,
+                webDavClient,
+                syncStateFlow,
+                syncNowAction
+            ) as T
         }
     }
 }

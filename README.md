@@ -1,40 +1,63 @@
 # Audiobook Streamer
 
-Aplikasi Android pribadi untuk streaming audiobook `.m4b` **bebas DRM** dari penyimpanan cloud WebDAV (Koofr), dirancang untuk HP dengan sisa penyimpanan terbatas dan koneksi seluler yang tidak stabil.
+Aplikasi native lintas-perangkat (**Android & Windows Desktop**) untuk streaming audiobook **bebas DRM** (`.m4b`, `.m4a`, `.mp4`, `.mp3`) langsung dari server **WebDAV** (Koofr, Nextcloud, NAS, dll.) tanpa mengunduh seluruh file ke penyimpanan lokal.
 
-## Fitur Utama (v1)
+## Arsitektur Multi-Module JVM
 
-- **Penjelajah Pustaka WebDAV:** Menjelajahi folder via `PROPFIND` (`Depth: 1`), hanya menampilkan folder dan file `.m4b`.
-- **Streaming Hemat Penyimpanan:** Memakai Media3 `ExoPlayer` + `OkHttpDataSource` (HTTP/1.1 + HTTP Range `206` untuk seek cepat tanpa mengunduh seluruh file) serta `SimpleCache` LRU internal (`100–200 MB`, default `150 MB`).
-- **Tahan Putus Koneksi Singkat:** Buffer ke depan panjang (`3–4 menit`, dibatasi aman `8 MB` RAM) dan coba ulang otomatis dengan exponential backoff.
-- **Navigasi Chapter (Sidecar JSON):** Membaca `<namadasar>.chapters.json` dari folder yang sama, menampilkan judul bab aktif, tombol bab sebelumnya/berikutnya, dan daftar chapter.
-- **Simpan & Lanjutkan Progres:** Tersimpan permanen di database lokal Room per buku (auto-save tiap ~5 detik serta saat pause, seek, dan keluar), otomatis mundur 5 detik saat dilanjutkan.
-- **Kecepatan Pemutaran:** Rentang `0,75x`–`3,0x` (langkah `0,05x` dan preset), nada suara terjaga, tersimpan per buku.
-- **Pemutaran Latar Belakang:** Menggunakan `MediaSessionService` (`mediaPlayback` foreground service) dengan kontrol notifikasi, layar kunci, tombol headset Bluetooth, pause otomatis saat headphone dicabut, dan penanganan audio focus.
-- **Keamanan Kredensial:** Password WebDAV dienkripsi AES-256-GCM menggunakan Android Keystore sebelum disimpan di DataStore, dan tidak pernah dicatat di log.
+```text
+E:\audiobook-streaming\
+├── :core     — Pure Kotlin/JVM shared module (WebDAV client & PROPFIND parser, Lazy MP4 Engine,
+│               progress sync engine, theme tokens, formatters, storage contracts)
+├── :app      — Android native app (Jetpack Compose Material 3, Media3 ExoPlayer, Room DB,
+│               Android Keystore AES-256-GCM, MediaSessionService, WorkManager)
+└── :desktop  — Windows Desktop app (Compose Desktop, libmpv audio-only engine + loopback
+                Lazy MP4 ADTS/Range proxy, SQLite, Windows DPAPI, System Tray, global media keys,
+                installer .msi)
+```
 
-## Prasyarat Build & Run
+## Fitur Utama
 
-- **JDK:** 17 atau lebih tinggi (diuji dengan JDK 20)
-- **Android SDK:** `platforms;android-37.2`, `build-tools;37.0.0`, dan `platform-tools` (`adb`)
-- **OS Perangkat Minimum:** Android 8.0 (API 26)
-- Konfigurasi SDK lewat environment variable `ANDROID_HOME` atau file `local.properties` (tidak di-commit ke Git):
-  ```properties
-  sdk.dir=C\:\\Users\\<USER>\\AppData\\Local\\Android\\Sdk
+- **Cloud-Only Lazy MP4 Streaming:** Memutar `.m4b`/`.m4a`/`.mp4` berukuran besar (1+ GB, non-faststart dengan `moov`/`stsz` belasan MB) dalam hitungan detik tanpa mengunduh seluruh `moov` — di Android via `LazyM4bMediaSource` dan di Windows via loopback `/lazy-aac/...` ADTS streamer.
+- **Cache Disk Terbatas (`100–200 MB`, default `150 MB`):** LRU cache lokal dengan coalesced 3 MB HTTP/1.1 Range fetch, pembatalan transfer instan saat seek, dan exact-offset seek tanpa membuang prefix blok.
+- **Ekstraksi Chapter & Cover Otomatis:** Membaca chapter (Nero `chpl` & QuickTime chapter track) dan cover art tertanam langsung dari metadata `.m4b` tanpa file sidecar.
+- **Sinkronisasi Progres Lintas Perangkat (Android ↔ Windows):** Sinkronisasi otomatis melalui `<baseUrl>/.audiobook-streamer/progress-sync.json` berbasis `relativePath` (tahan perbedaan format URL), ETag `If-None-Match`, cooldown 30 detik, serta pemulihan otomatis `HTTP 423 Locked` Koofr.
+- **Identitas Visual Seragam:** Tema editorial **Midnight Amber** (dark), **Warm Paper** (light), dan **System** dengan tipografi `Newsreader` + `Plus Jakarta Sans`, 3-layer buffered seeker, kontrol kecepatan `0.75x–3.0x`, dan pause-rewind yang dapat dikonfigurasi.
+- **Integrasi Native Desktop (Windows):** System Tray (*minimize to tray* saat memutar), pintasan keyboard (`Space`, `←`/`→`, `Shift+←`/`→`, `↑`/`↓`, `M`, `Ctrl+F`, `Ctrl+,`), tombol media hardware global (Play/Pause, Next, Prev, Stop), dan installer `.msi` dengan dukungan in-place upgrade.
+- **Keamanan Kredensial:** Password WebDAV dienkripsi dengan **Android Keystore (AES-256-GCM)** di Android dan **Windows DPAPI** di Windows, serta tidak pernah dicatat di log.
+
+## Prasyarat Build
+
+- **JDK:** 20 (atau 17+, diuji dengan JDK 20)
+- **Android SDK:** `platforms;android-37.2`, `build-tools;37.0.0`, dan `platform-tools` (`adb`) — atur lewat `ANDROID_HOME` atau `local.properties` (tidak di-commit).
+- **Windows Desktop Native Audio (`libmpv-2.dll`):** Tidak di-commit ke Git (berada di `/desktop/native/` yang di-gitignore). Unduh otomatis sekali lewat:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File tools\fetch_libmpv.ps1
   ```
 
-## Cara Build & Uji
-
-Di Windows PowerShell:
+## Perintah Build, Test & Deploy (Windows PowerShell)
 
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-20"
-.\gradlew.bat testDebugUnitTest assembleDebug
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+
+# Jalankan seluruh unit test (:core, :desktop, :app)
+.\gradlew.bat :core:test :desktop:test :app:testDebugUnitTest
+
+# Build Android Debug APK
+.\gradlew.bat :app:assembleDebug
+
+# Jalankan Windows Desktop langsung dari source
+.\gradlew.bat :desktop:run
+
+# Kemas Windows Desktop .msi installer
+.\gradlew.bat :desktop:packageMsi
 ```
 
-APK debug berada di `app\build\outputs\apk\debug\app-debug.apk`.
+Output build:
+- **Android APK:** `app\build\outputs\apk\debug\app-debug.apk`
+- **Windows MSI:** `desktop\build\compose\binaries\main\msi\Audiobook Streamer-<version>.msi`
 
-Untuk memasang dan menjalankan di HP Android (dengan *USB Debugging* aktif):
+### Pasang & Jalankan di HP Android via ADB
 
 ```powershell
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
@@ -43,40 +66,17 @@ $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 & $adb shell am start -n com.example.audiobookstreamer/.MainActivity
 ```
 
-## Petunjuk Pengaturan di Aplikasi
+## Pengaturan WebDAV di Aplikasi
 
-1. Buka tab **Pengaturan**.
-2. Isi **URL WebDAV** (default Koofr: `https://app.koofr.net/dav/Koofr/`).
-3. Isi **Username / Email** akun Koofr.
-4. Buat **App Password** khusus WebDAV di web Koofr (*Profile → Preferences → Password → App passwords → Generate*) dan tempelkan ke kolom **App Password**.
-5. Ketuk **Simpan Pengaturan**.
-6. Di bagian **Cache Penyimpanan Terbatas**, sesuaikan batas LRU (`100–200 MB`, default `150 MB`) atau gunakan **Hapus cache** kapan saja.
+1. Buka **Settings → WebDAV Connection**.
+2. Isi **WebDAV Base URL** (contoh Koofr: `https://app.koofr.net/dav/Koofr/`), **Username / Email**, dan **App Password** khusus WebDAV.
+3. Klik **Test Connection**, lalu **Save Connection**.
+4. Aktifkan **Cross-device Progress Sync** (default aktif) untuk menyinkronkan posisi terakhir dan kecepatan putar antar HP Android dan Windows Desktop.
 
-## Langkah Persiapan Buku di PC (Opsional / Sidecar Chapter)
+## Lokasi Data Runtime Windows Desktop
 
-Membutuhkan `python` (3.10+) serta `ffmpeg` dan `ffprobe` terpasang di PC.
-
-1. **Membuat file sidecar chapter saja** (tanpa mengubah file `.m4b`):
-   ```powershell
-   python tools/prepare_book.py "path\ke\Judul Buku.m4b"
-   ```
-   Menghasilkan `Judul Buku.chapters.json` di folder yang sama.
-
-2. **Opsional — remux `+faststart` tanpa re-encode** (memindahkan indeks `moov` ke awal file agar start/seek lewat jaringan lebih cepat):
-   ```powershell
-   python tools/prepare_book.py "path\ke\Judul Buku.m4b" --faststart --output-dir out
-   ```
-
-3. **Opsional — perkecil ukuran + `+faststart`** (AAC mono `32k`, membuang stream non-audio/gambar besar, sangat hemat kuota seluler):
-   ```powershell
-   python tools/prepare_book.py "path\ke\Judul Buku.m4b" --compress --bitrate 32k --output-dir out
-   ```
-
-4. Unggah file `.m4b` dan file `<namadasar>.chapters.json` (jika ingin daftar chapter) ke **folder Koofr yang sama**.
-
-## Keterbatasan yang Diketahui (v1)
-
-- **Chapter sidecar JSON:** v1 tidak mem-parsing metadata chapter yang tertanam langsung di dalam `.m4b` pada perangkat; buku tanpa `.chapters.json` tetap dapat diputar penuh tanpa daftar chapter.
-- **Khusus bebas DRM:** Hanya mendukung file `.m4b` bebas DRM (tidak mendukung file ber-DRM, Play Store billing, atau multi-pengguna).
-- **Perubahan batas ukuran cache:** Perubahan batas LRU (`100–200 MB`) diterapkan ketika pemutar idle atau saat memuat buku berikutnya agar tidak memutus pemutaran aktif.
-- **Cakupan uji perangkat nyata:** Build & runtime telah diuji di perangkat nyata **realme 5i** (Android 10 / API 29); perilaku izin runtime notifikasi Android 13+ (`POST_NOTIFICATIONS`) dan tipe foreground service Android 14+ (`mediaPlayback`) terverifikasi pada deklarasi manifest/kode `targetSdk 36` namun belum diuji langsung di perangkat fisik Android 13/14+.
+Seluruh data aplikasi desktop disimpan di `%LOCALAPPDATA%\AudiobookStreamer\`:
+- `audiobook_streamer.db` — database SQLite (progres, chapter, katalog, koleksi)
+- `settings.json` — pengaturan (password terenkripsi DPAPI)
+- `desktop.log` — log diagnostik (tanpa kredensial)
+- `cache\audio\`, `mp4_headers\`, `book_covers\` — cache LRU & metadata lokal

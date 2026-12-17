@@ -365,6 +365,8 @@ fun AppShell(
                                             playerViewModel.clearPlaybackCache()
                                         }
                                     },
+                                    onProgressSyncChange = settingsViewModel::onProgressSyncChange,
+                                    onSyncNowClick = settingsViewModel::syncProgressNow,
                                     bottomContentPadding = floatingBottomPadding,
                                     modifier = contentModifier
                                 )

@@ -52,7 +52,9 @@ class PlaybackSessionManager(
     private val stateStore: PlaybackStateStore,
     private val bookCoverRepository: BookCoverRepository? = null,
     private val headerCache: LazyMp4HeaderCache? = null,
-    private val onLiveNotificationTick: (force: Boolean) -> Unit = {}
+    private val onLiveNotificationTick: (force: Boolean) -> Unit = {},
+    private val onSyncPullBeforeLoad: suspend () -> Unit = {},
+    private val onSyncPushAfterSave: suspend () -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -227,7 +229,7 @@ class PlaybackSessionManager(
                 stopPositionTicker()
                 stopAutoSaveTicker()
                 updatePlayerMetrics()
-                persistProgressNow()
+                persistProgressNow(pushSync = true)
                 mediaCacheManager.refreshCacheSize()
             }
         }
@@ -337,7 +339,8 @@ class PlaybackSessionManager(
         reconnectJob?.cancel()
         loadJob?.cancel()
         loadJob = scope.launch {
-            val settings = settingsRepository.settingsFlow.first()
+            val settings = settingsProvider().takeIf { it.hasCredentials }
+                ?: settingsRepository.settingsFlow.first()
             if (!settings.hasCredentials) {
                 stateStore.update {
                     it.copy(
@@ -389,6 +392,9 @@ class PlaybackSessionManager(
             persistedChaptersSignature = emptyList()
             awaitingLazyChaptersForBookId = null
             transferTracker.reset()
+
+            // Pull latest cross-device WebDAV progress seamlessly before reading saved progress.
+            runCatching { onSyncPullBeforeLoad() }
 
             val (savedProgress, cachedChapters) = coroutineScope {
                 val progressDeferred = async { progressRepository.getProgress(bookId) }
@@ -538,14 +544,14 @@ class PlaybackSessionManager(
                     durationMs = duration,
                     chapters = stateStore.current.chapters
                 )
-                persistProgressNow(positionOverrideMs = rewoundPos)
+                persistProgressNow(positionOverrideMs = rewoundPos, pushSync = true)
                 return
             }
         }
-        persistProgressNow()
+        persistProgressNow(pushSync = true)
     }
 
-    fun persistProgressNow(positionOverrideMs: Long? = null) {
+    fun persistProgressNow(positionOverrideMs: Long? = null, pushSync: Boolean = false) {
         val bookId = activeBookId ?: return
         if (!hasReachedReadyForCurrentBook) return
 
@@ -565,6 +571,9 @@ class PlaybackSessionManager(
                 durationMs = durationMs,
                 playbackSpeed = activePlaybackSpeed
             )
+            if (pushSync) {
+                runCatching { onSyncPushAfterSave() }
+            }
         }
     }
 
@@ -623,7 +632,7 @@ class PlaybackSessionManager(
     private fun persistSpeedOnlyOrFull(speed: Float) {
         val bookId = activeBookId ?: return
         if (hasReachedReadyForCurrentBook) {
-            persistProgressNow()
+            persistProgressNow(pushSync = true)
         } else {
             scope.launch(NonCancellable) {
                 val existing = progressRepository.getProgress(bookId)
@@ -640,6 +649,7 @@ class PlaybackSessionManager(
                         playbackSpeed = speed
                     )
                 }
+                runCatching { onSyncPushAfterSave() }
             }
         }
     }

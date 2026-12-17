@@ -112,7 +112,9 @@ class AudiobookPlaybackService : MediaSessionService() {
             stateStore = app.playbackStateStore,
             bookCoverRepository = app.bookCoverRepository,
             headerCache = app.mp4HeaderCache,
-            onLiveNotificationTick = { force -> provider.refreshLiveProgress(force = force) }
+            onLiveNotificationTick = { force -> provider.refreshLiveProgress(force = force) },
+            onSyncPullBeforeLoad = { app.syncProgressWithWebDav(pushIfDirty = false) },
+            onSyncPushAfterSave = { app.syncProgressWithWebDav(pushIfDirty = true) }
         )
         sessionManager = manager
 

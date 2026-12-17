@@ -86,31 +86,16 @@ object EmbeddedChapterExtractor {
         rawChapters: List<RawChapter>,
         durationMs: Long = 0L
     ): List<BookChapter> {
-        if (rawChapters.isEmpty()) return emptyList()
-        val sorted = rawChapters
-            .filter { !it.isHidden && it.startTimeMs >= 0L }
-            .sortedBy { it.startTimeMs }
-        if (sorted.isEmpty()) return emptyList()
-
-        return sorted.mapIndexed { idx, chapter ->
-            val startMs = chapter.startTimeMs
-            val nextStartMs = sorted.getOrNull(idx + 1)?.startTimeMs
-            val rawEndMs = chapter.endTimeMs
-            val inferredEndMs = when {
-                rawEndMs != C.TIME_UNSET && rawEndMs >= startMs -> rawEndMs
-                nextStartMs != null && nextStartMs >= startMs -> nextStartMs
-                durationMs > startMs -> durationMs
-                else -> startMs
-            }
-            val title = chapter.title?.trim().orEmpty()
-                .ifEmpty { "Chapter ${idx + 1}" }
-
-            BookChapter(
-                index = idx,
-                title = title,
-                startMs = startMs,
-                endMs = inferredEndMs
-            )
-        }
+        return ChapterNormalizer.normalizeChapters(
+            rawChapters = rawChapters.map {
+                ChapterNormalizer.RawChapter(
+                    startTimeMs = it.startTimeMs,
+                    endTimeMs = it.endTimeMs,
+                    title = it.title,
+                    isHidden = it.isHidden
+                )
+            },
+            durationMs = durationMs
+        )
     }
 }
