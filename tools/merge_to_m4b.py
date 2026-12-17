@@ -18,7 +18,9 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -183,10 +185,19 @@ def probe_part(ffprobe_bin: str, file_path: Path) -> AudioPart:
 
 
 def find_folder_cover(folder: Path) -> Path | None:
-    images = sorted(
-        (p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS),
-        key=natural_sort_key,
-    )
+    search_dirs = [folder]
+    metadata_dir = folder / "metadata"
+    if metadata_dir.is_dir():
+        search_dirs.append(metadata_dir)
+
+    images: list[Path] = []
+    for d in search_dirs:
+        images.extend(
+            sorted(
+                (p for p in d.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS),
+                key=natural_sort_key,
+            )
+        )
     if not images:
         return None
     folder_lower = folder.name.lower()
@@ -199,6 +210,85 @@ def find_folder_cover(folder: Path) -> Path | None:
             if priority_check(img):
                 return img
     return images[0]
+
+
+@dataclass
+class ExternalBookMetadata:
+    title: str = ""
+    artist: str = ""
+    chapters_by_spine: dict[int, list[SubChapter]] = field(default_factory=dict)
+    source_name: str = ""
+
+
+def load_external_metadata(folder: Path, parts: list[AudioPart]) -> ExternalBookMetadata | None:
+    """Loads Libby/OverDrive metadata.json (from folder/ or folder/metadata/) if present."""
+    candidates = [folder / "metadata" / "metadata.json", folder / "metadata.json"]
+    meta_path = next((p for p in candidates if p.is_file()), None)
+    if meta_path is None:
+        return None
+
+    try:
+        raw = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+
+    title = str(raw.get("title") or "").strip()
+
+    creators = raw.get("creator")
+    authors: list[str] = []
+    all_creators: list[str] = []
+    if isinstance(creators, list):
+        for item in creators:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            role = str(item.get("role") or "").strip().lower()
+            if not name:
+                continue
+            all_creators.append(name)
+            if role == "author":
+                authors.append(name)
+    artist = ", ".join(authors) if authors else (", ".join(all_creators[:1]) if all_creators else "")
+
+    chapters_by_spine: dict[int, list[SubChapter]] = {}
+    raw_chapters = raw.get("chapters")
+    if isinstance(raw_chapters, list) and parts:
+        spine_list = raw.get("spine")
+        spine_count_matches = (
+            not isinstance(spine_list, list) or len(spine_list) == len(parts)
+        )
+        if spine_count_matches:
+            for ch in raw_chapters:
+                if not isinstance(ch, dict):
+                    continue
+                ch_title = str(ch.get("title") or "").strip()
+                spine_idx = ch.get("spine")
+                offset_sec = ch.get("offset")
+                if not ch_title or not isinstance(spine_idx, int):
+                    continue
+                if spine_idx < 0 or spine_idx >= len(parts):
+                    continue
+                try:
+                    start_ms = max(0, round(float(offset_sec or 0.0) * 1000))
+                except (TypeError, ValueError):
+                    continue
+                if start_ms >= parts[spine_idx].duration_ms:
+                    continue
+                chapters_by_spine.setdefault(spine_idx, []).append(
+                    SubChapter(start_ms=start_ms, title=ch_title)
+                )
+            for spine_chapters in chapters_by_spine.values():
+                spine_chapters.sort(key=lambda c: c.start_ms)
+
+    rel_source = str(meta_path.relative_to(folder))
+    return ExternalBookMetadata(
+        title=title,
+        artist=artist,
+        chapters_by_spine=chapters_by_spine,
+        source_name=rel_source,
+    )
 
 
 def derive_chapter_titles(parts: list[AudioPart], book_title: str) -> list[str]:
@@ -250,6 +340,7 @@ class MergedChapter:
 def build_merged_chapters(
     parts: list[AudioPart],
     fallback_part_titles: list[str],
+    external_source_label: str | None = None,
 ) -> tuple[list[MergedChapter], str]:
     """Builds the unified chapter timeline across all merged parts.
 
@@ -284,7 +375,10 @@ def build_merged_chapters(
             continue
         merged.append(MergedChapter(start_ms=ch.start_ms, end_ms=end_ms, title=ch.title))
 
-    source_label = "embedded/OverDrive chapters" if has_any_sub else "1 chapter per file"
+    if external_source_label:
+        source_label = external_source_label
+    else:
+        source_label = "embedded/OverDrive chapters" if has_any_sub else "1 chapter per file"
     return merged, source_label
 
 
@@ -329,6 +423,54 @@ def can_lossless_copy(parts: list[AudioPart]) -> bool:
         and p.channels > 0
         for p in parts
     )
+
+
+def detect_best_aac_encoder(ffmpeg_bin: str) -> str:
+    """Prefer Windows Media Foundation hardware-accelerated AAC (aac_mf) when available (~3x faster than native aac)."""
+    try:
+        res = subprocess.run(
+            [ffmpeg_bin, "-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        if re.search(r"\baac_mf\b", res.stdout):
+            return "aac_mf"
+    except OSError:
+        pass
+    return "aac"
+
+
+def encode_part_to_aac(
+    ffmpeg_bin: str,
+    encoder: str,
+    src_path: Path,
+    dst_path: Path,
+    bitrate: str,
+    sample_rate: int,
+    channels: int,
+) -> Path:
+    cmd = [
+        ffmpeg_bin,
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        str(src_path),
+        "-vn",
+        "-c:a",
+        encoder,
+        "-b:a",
+        bitrate,
+    ]
+    if sample_rate > 0:
+        cmd.extend(["-ar", str(sample_rate)])
+    if channels > 0:
+        cmd.extend(["-ac", str(channels)])
+    cmd.extend(["-f", "mp4", str(dst_path)])
+    subprocess.run(cmd, check=True)
+    return dst_path
 
 
 def format_concat_entry(path: Path) -> str:
@@ -405,10 +547,18 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Memindai {len(audio_files)} file audio di: {folder}")
     parts = [probe_part(ffprobe_bin, f) for f in audio_files]
 
-    book_title = (args.title or folder.name).strip()
+    ext_meta = load_external_metadata(folder, parts)
+    external_chapter_source: str | None = None
+    if ext_meta and ext_meta.chapters_by_spine and not any(p.sub_chapters for p in parts):
+        for spine_idx, sub_list in ext_meta.chapters_by_spine.items():
+            parts[spine_idx].sub_chapters = sub_list
+        external_chapter_source = ext_meta.source_name
+
+    book_title = (args.title or (ext_meta.title if ext_meta and ext_meta.title else "") or folder.name).strip()
     artist = (
         args.artist
         or next((p.tag_artist for p in parts if p.tag_artist), "")
+        or (ext_meta.artist if ext_meta else "")
     ).strip()
 
     cover_path: Path | None = args.cover.resolve() if args.cover else find_folder_cover(folder)
@@ -425,16 +575,23 @@ def main(argv: list[str] | None = None) -> int:
         output_m4b = output_m4b.with_suffix(".m4b")
 
     lossless = args.bitrate is None and can_lossless_copy(parts)
+    aac_encoder = "aac" if lossless else detect_best_aac_encoder(ffmpeg_bin)
     if lossless:
         encode_mode = "lossless copy (-c:a copy)"
         target_bitrate = None
     else:
         default_kbps = max(48, min(128, round((parts[0].bitrate_bps or 64000) / 1000)))
         target_bitrate = args.bitrate or f"{default_kbps}k"
-        encode_mode = f"AAC encode ({target_bitrate})"
+        workers = min(len(parts), os.cpu_count() or 4)
+        parallel_note = f", {workers}x parallel" if len(parts) > 1 and workers > 1 else ""
+        encode_mode = f"AAC encode ({aac_encoder} @ {target_bitrate}{parallel_note})"
 
     fallback_titles = derive_chapter_titles(parts, book_title)
-    chapters, chapter_source = build_merged_chapters(parts, fallback_titles)
+    chapters, chapter_source = build_merged_chapters(
+        parts,
+        fallback_titles,
+        external_source_label=external_chapter_source,
+    )
     total_ms = sum(p.duration_ms for p in parts)
 
     print(f"Judul   : {book_title}")
@@ -459,9 +616,41 @@ def main(argv: list[str] | None = None) -> int:
     output_m4b.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="merge_m4b_") as tmp_str:
         tmp_dir = Path(tmp_str)
+
+        use_parallel_encode = not lossless and len(parts) > 1
+        if use_parallel_encode:
+            target_sr = parts[0].sample_rate or 44100
+            target_ch = parts[0].channels or 2
+            workers = min(len(parts), os.cpu_count() or 4)
+            print(f"\nMeng-encode {len(parts)} bagian secara paralel ({workers} worker, {aac_encoder} @ {target_bitrate})...")
+            encoded_paths: list[Path | None] = [None] * len(parts)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                future_to_idx = {
+                    pool.submit(
+                        encode_part_to_aac,
+                        ffmpeg_bin,
+                        aac_encoder,
+                        part.path,
+                        tmp_dir / f"part_{idx:04d}.m4a",
+                        target_bitrate or "64k",
+                        target_sr,
+                        target_ch,
+                    ): idx
+                    for idx, part in enumerate(parts)
+                }
+                completed = 0
+                for fut in concurrent.futures.as_completed(future_to_idx):
+                    idx = future_to_idx[fut]
+                    encoded_paths[idx] = fut.result()
+                    completed += 1
+                    print(f"  [{completed}/{len(parts)}] selesai: {parts[idx].path.name}", flush=True)
+            concat_inputs = [p for p in encoded_paths if p is not None]
+        else:
+            concat_inputs = [p.path for p in parts]
+
         concat_file = tmp_dir / "concat.txt"
         concat_file.write_text(
-            "\n".join(format_concat_entry(p.path) for p in parts) + "\n",
+            "\n".join(format_concat_entry(p) for p in concat_inputs) + "\n",
             encoding="utf-8",
         )
 
@@ -508,10 +697,10 @@ def main(argv: list[str] | None = None) -> int:
 
         cmd.extend(["-map", "0:a:0", "-map_metadata", "1", "-map_chapters", "1"])
 
-        if lossless:
+        if lossless or use_parallel_encode:
             cmd.extend(["-c:a", "copy"])
         else:
-            cmd.extend(["-c:a", "aac", "-b:a", target_bitrate or "64k"])
+            cmd.extend(["-c:a", aac_encoder, "-b:a", target_bitrate or "64k"])
 
         if cover_path is not None:
             cmd.extend(["-map", "2:v:0", "-disposition:v:0", "attached_pic"])
@@ -522,7 +711,7 @@ def main(argv: list[str] | None = None) -> int:
 
         cmd.extend(["-f", "mp4", "-movflags", "+faststart", str(output_m4b)])
 
-        print("\nMenjalankan ffmpeg...")
+        print("\nMenjalankan ffmpeg mux + faststart...")
         subprocess.run(cmd, check=True)
 
     size_mb = output_m4b.stat().st_size / (1024 * 1024)
