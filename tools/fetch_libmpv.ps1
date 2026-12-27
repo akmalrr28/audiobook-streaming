@@ -20,7 +20,12 @@ if (Test-Path $dllDest) {
 }
 
 Write-Host "Querying latest shinchiro/mpv-winbuild-cmake release..." -ForegroundColor Cyan
-$release = Invoke-RestMethod -Uri 'https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest' -Headers @{ 'User-Agent' = 'AudiobookStreamer-Build' }
+$headers = @{ 'User-Agent' = 'AudiobookStreamer-Build' }
+$ghToken = if ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN } elseif ($env:GH_TOKEN) { $env:GH_TOKEN } else { $null }
+if ($ghToken) {
+    $headers['Authorization'] = "Bearer $ghToken"
+}
+$release = Invoke-RestMethod -Uri 'https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest' -Headers $headers
 $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-\d{8}.*\.7z$' -and $_.name -notmatch 'v3' } | Select-Object -First 1
 if (-not $asset) {
     $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64.*\.7z$' } | Select-Object -First 1

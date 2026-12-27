@@ -45,7 +45,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             packageName = "Audiobook Streamer"
-            packageVersion = "1.0.5"
+            packageVersion = providers.gradleProperty("appVersionName").orElse("1.1.3").get()
             description = "DRM-free WebDAV Audiobook Streaming Player"
             vendor = "Audiobook Streamer"
 

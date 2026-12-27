@@ -25,6 +25,27 @@ E:\audiobook-streaming\
 - **Integrasi Native Desktop (Windows):** System Tray (*minimize to tray* saat memutar), pintasan keyboard (`Space`, `←`/`→`, `Shift+←`/`→`, `↑`/`↓`, `M`, `Ctrl+F`, `Ctrl+,`), tombol media hardware global (Play/Pause, Next, Prev, Stop), dan installer `.msi` dengan dukungan in-place upgrade.
 - **Keamanan Kredensial:** Password WebDAV dienkripsi dengan **Android Keystore (AES-256-GCM)** di Android dan **Windows DPAPI** di Windows, serta tidak pernah dicatat di log.
 
+## Download Langsung dari GitHub Releases
+
+Installer terbaru untuk **Android (`.apk`)** dan **Windows Desktop (`.msi`)** selalu tersedia di halaman GitHub Releases:
+
+- **Releases terbaru:** https://github.com/akmalrr28/audiobook-streaming/releases/latest
+- **Android:** Unduh `Audiobook-Streamer-v<versi>-android.apk` lalu buka langsung di HP Android untuk memasang atau memperbarui aplikasi.
+- **Windows Desktop (x64):** Unduh `Audiobook-Streamer-v<versi>-windows-x64.msi` lalu jalankan untuk memasang atau in-place upgrade.
+
+> Karena repositori ini bersifat private, pastikan sudah login ke akun GitHub (`akmalrr28`) di browser HP/PC saat mengunduh.
+
+### Cara Menerbitkan Versi Baru (Otomatis via GitHub Actions)
+
+Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) akan otomatis menjalankan unit test, membangun APK Android (signed) dan MSI Windows, lalu mengunggahnya ke GitHub Releases melalui salah satu cara berikut:
+
+1. **Push tag versi:**
+   ```powershell
+   git tag v1.1.4
+   git push origin v1.1.4
+   ```
+2. **Manual dari browser (tanpa terminal):** Buka tab **Actions → Build & Publish Release → Run workflow**, isi nomor versi (mis. `1.1.4`, atau kosongkan untuk memakai `appVersionName` di `gradle.properties`), lalu klik **Run workflow**.
+
 ## Prasyarat Build
 
 - **JDK:** 20 (atau 17+, diuji dengan JDK 20)

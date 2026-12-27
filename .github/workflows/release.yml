@@ -1,0 +1,257 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (MAJOR.MINOR.PATCH, e.g. 1.1.3). Leave blank to use gradle.properties.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve-version:
+    name: Resolve Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine and validate version
+        id: ver
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            RAW="${GITHUB_REF_NAME#v}"
+          elif [ -n "${{ inputs.version }}" ]; then
+            RAW="${{ inputs.version }}"
+            RAW="${RAW#v}"
+          else
+            RAW="$(grep -E '^appVersionName=' gradle.properties | head -n1 | cut -d'=' -f2 | tr -d '\r\n ')"
+          fi
+
+          if ! [[ "$RAW" =~ ^[1-9][0-9]*\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Error: Version '$RAW' must match MAJOR.MINOR.PATCH with MAJOR >= 1 (required by Windows MSI), e.g. 1.1.3"
+            exit 1
+          fi
+
+          echo "version=$RAW" >> "$GITHUB_OUTPUT"
+          echo "tag=v$RAW" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: $RAW (tag: v$RAW)"
+
+  build-android:
+    name: Build Android APK
+    needs: resolve-version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install required Android SDK components
+        shell: bash
+        run: |
+          ANDROID_SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$(find "$ANDROID_SDK/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Error: sdkmanager not found under $ANDROID_SDK/cmdline-tools"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "platforms;android-37.2" "build-tools;37.0.0"
+
+      - name: Ensure gradlew is executable
+        shell: bash
+        run: chmod +x gradlew
+
+      - name: Run unit tests (:core & :app)
+        shell: bash
+        run: ./gradlew :core:test :app:testDebugUnitTest --no-daemon
+
+      - name: Decode Android release keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Error: ANDROID_KEYSTORE_BASE64 secret is not configured."
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release.jks"
+
+      - name: Build signed release APK
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease \
+            -PappVersionName="${{ needs.resolve-version.outputs.version }}" \
+            --no-daemon
+
+      - name: Verify APK signature and stage asset
+        shell: bash
+        run: |
+          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "Error: Signed release APK not found at $APK_SRC"
+            ls -la app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK_SRC"
+          mkdir -p release-assets
+          cp "$APK_SRC" "release-assets/Audiobook-Streamer-${{ needs.resolve-version.outputs.tag }}-android.apk"
+          ls -lh release-assets/
+
+      - name: Clean up temporary keystore
+        if: always()
+        shell: bash
+        run: rm -f "${{ runner.temp }}/release.jks"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: release-assets/*.apk
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows MSI
+    needs: resolve-version
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Download libmpv-2.dll
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: powershell -ExecutionPolicy Bypass -File tools/fetch_libmpv.ps1
+
+      - name: Run desktop tests & package Windows MSI
+        shell: pwsh
+        run: |
+          .\gradlew.bat :desktop:test :desktop:packageMsi `
+            "-PappVersionName=${{ needs.resolve-version.outputs.version }}" `
+            --no-daemon
+
+      - name: Stage Windows MSI asset
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem -Path "desktop\build\compose\binaries\main\msi" -Filter "*.msi" | Select-Object -First 1
+          if (-not $msi) {
+            throw "Windows MSI installer not found."
+          }
+          New-Item -ItemType Directory -Path "release-assets" -Force | Out-Null
+          $dest = "release-assets\Audiobook-Streamer-${{ needs.resolve-version.outputs.tag }}-windows-x64.msi"
+          Copy-Item $msi.FullName -Destination $dest -Force
+          Get-Item $dest | Select-Object Name, Length
+
+      - name: Upload Windows MSI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-msi
+          path: release-assets/*.msi
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [resolve-version, build-android, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: release-assets
+
+      - name: Download Windows MSI artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-msi
+          path: release-assets
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum *.apk *.msi > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.resolve-version.outputs.tag }}
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+        run: |
+          APK_NAME="Audiobook-Streamer-${TAG}-android.apk"
+          MSI_NAME="Audiobook-Streamer-${TAG}-windows-x64.msi"
+
+          cat > release-notes.md <<EOF
+          ## Download Installer
+
+          - **Android (APK):** \`${APK_NAME}\`
+            - Signed with the persistent release key (future updates install directly over existing versions without losing data).
+            - *First-time switch from local debug APK:* sync your progress to WebDAV first, uninstall the old debug build, then install this release APK.
+          - **Windows Desktop (x64 MSI):** \`${MSI_NAME}\`
+            - Bundled with JVM runtime & \`libmpv-2.dll\`; supports automatic in-place upgrades.
+          - **Checksums:** \`SHA256SUMS.txt\`
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "release-assets/${APK_NAME}" \
+              "release-assets/${MSI_NAME}" \
+              "release-assets/SHA256SUMS.txt" \
+              --clobber
+            gh release edit "$TAG" \
+              --title "Audiobook Streamer ${TAG}" \
+              --notes-file release-notes.md \
+              --latest
+          else
+            gh release create "$TAG" \
+              "release-assets/${APK_NAME}" \
+              "release-assets/${MSI_NAME}" \
+              "release-assets/SHA256SUMS.txt" \
+              --target "${GITHUB_SHA}" \
+              --title "Audiobook Streamer ${TAG}" \
+              --notes-file release-notes.md \
+              --generate-notes \
+              --latest
+          fi

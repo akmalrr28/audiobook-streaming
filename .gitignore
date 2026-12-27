@@ -14,6 +14,8 @@ build/
 *.class
 *.jks
 *.keystore
+*.p12
+keystore.properties
 !gradle/wrapper/gradle-wrapper.jar
 !gradle/wrapper/gradle-wrapper.properties
 __pycache__/
