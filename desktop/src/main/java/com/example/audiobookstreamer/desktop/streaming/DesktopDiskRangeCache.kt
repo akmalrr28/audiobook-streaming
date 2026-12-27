@@ -1,6 +1,8 @@
 package com.example.audiobookstreamer.desktop.streaming
 
 import com.example.audiobookstreamer.core.CoreLogger
+import com.example.audiobookstreamer.data.model.BookIdentity
+import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.webdav.WebDavNetworkPool
 import com.example.audiobookstreamer.player.BasicAuthInterceptor
@@ -15,6 +17,7 @@ import com.example.audiobookstreamer.player.lazymp4.CancellableCallFactory
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -126,16 +129,20 @@ class DesktopDiskRangeCache(
     }
 
     @Throws(IOException::class)
-    fun getContentLength(url: String): Long {
-        contentLengthByUrl[url]?.let { if (it > 0L) return it }
-        val bookDir = bookDirFor(url)
+    fun getContentLength(
+        url: String,
+        accountId: String = WebDavAccount.PRIMARY_ID
+    ): Long {
+        val scopedKey = BookIdentity.buildBookId(accountId, url)
+        contentLengthByUrl[scopedKey]?.let { if (it > 0L) return it }
+        val bookDir = bookDirFor(scopedKey)
         readPersistedLength(bookDir)?.let { len ->
-            contentLengthByUrl[url] = len
+            contentLengthByUrl[scopedKey] = len
             return len
         }
-        val probed = probeContentLength(url)
+        val probed = probeContentLength(url, accountId)
         if (probed > 0L) {
-            contentLengthByUrl[url] = probed
+            contentLengthByUrl[scopedKey] = probed
             persistLength(bookDir, probed)
         }
         return probed
@@ -151,22 +158,25 @@ class DesktopDiskRangeCache(
         url: String,
         offset: Long,
         length: Int,
-        token: CallCancellationToken? = null
+        token: CallCancellationToken? = null,
+        accountId: String = WebDavAccount.PRIMARY_ID
     ): ByteArray {
         require(offset >= 0L) { "offset must be non-negative: $offset" }
         if (length <= 0) return ByteArray(0)
 
+        val scopedKey = BookIdentity.buildBookId(accountId, url)
+
         // Fast path 1: in-RAM metadata / stsz span cache hit (0 ms, 0 network I/O).
-        val spanKey = "${sha256Hex(url)}:$offset:$length"
+        val spanKey = "${sha256Hex(scopedKey)}:$offset:$length"
         synchronized(directSpanCacheLock) {
             directSpanCache[spanKey]?.let { return it.copyOf() }
         }
 
         // Fast path 2: if every covering 512 KB block is already on disk, serve with 0 network I/O.
-        tryReadFullyFromDisk(url, offset, length)?.let { return it }
+        tryReadFullyFromDisk(scopedKey, offset, length)?.let { return it }
 
-        val knownTotal = contentLengthByUrl[url] ?: readPersistedLength(bookDirFor(url))?.also {
-            contentLengthByUrl[url] = it
+        val knownTotal = contentLengthByUrl[scopedKey] ?: readPersistedLength(bookDirFor(scopedKey))?.also {
+            contentLengthByUrl[scopedKey] = it
         }
         val endOffset = if (knownTotal != null && knownTotal > 0L) {
             if (offset >= knownTotal) return ByteArray(0)
@@ -175,10 +185,10 @@ class DesktopDiskRangeCache(
             offset + length.toLong() - 1L
         }
 
-        val fetched = fetchRangeWithRetry(url, offset, endOffset, token)
+        val fetched = fetchRangeWithRetry(url, accountId, offset, endOffset, token)
         if (fetched.totalLength > 0L) {
-            contentLengthByUrl[url] = fetched.totalLength
-            persistLength(bookDirFor(url), fetched.totalLength)
+            contentLengthByUrl[scopedKey] = fetched.totalLength
+            persistLength(bookDirFor(scopedKey), fetched.totalLength)
         }
         if (fetched.bytes.isNotEmpty() && fetched.bytes.size <= MAX_DIRECT_SPAN_BYTES) {
             synchronized(directSpanCacheLock) {
@@ -199,10 +209,12 @@ class DesktopDiskRangeCache(
         startOffset: Long,
         endOffsetInclusive: Long,
         token: CallCancellationToken? = null,
+        accountId: String = WebDavAccount.PRIMARY_ID,
         onChunk: (bytes: ByteArray, length: Int) -> Unit
     ) {
         if (startOffset > endOffsetInclusive) return
-        val bookHash = sha256Hex(url)
+        val scopedKey = BookIdentity.buildBookId(accountId, url)
+        val bookHash = sha256Hex(scopedKey)
         val bookDir = File(cacheDir, bookHash)
         var cursor = startOffset
 
@@ -258,7 +270,7 @@ class DesktopDiskRangeCache(
             val unalignedThreshold = min(UNALIGNED_SEEK_THRESHOLD_BYTES.toLong(), (blockSizeBytes / 2).toLong())
             val startExactUnaligned = inBlockOffset > unalignedThreshold
             val fetchStart = if (startExactUnaligned) cursor else alignedStart
-            val knownTotal = contentLengthByUrl[url]
+            val knownTotal = contentLengthByUrl[scopedKey]
             val rawFetchEnd = (runEndBlock + 1L) * blockSizeBytes.toLong() - 1L
             val fetchEnd = if (knownTotal != null && knownTotal > 0L) {
                 min(rawFetchEnd, knownTotal - 1L)
@@ -283,6 +295,8 @@ class DesktopDiskRangeCache(
             val streamedBytes = try {
                 streamAndCacheRun(
                     url = url,
+                    accountId = accountId,
+                    scopedKey = scopedKey,
                     bookDir = bookDir,
                     fetchStart = fetchStart,
                     fetchEnd = fetchEnd,
@@ -316,12 +330,14 @@ class DesktopDiskRangeCache(
         url: String,
         offset: Long,
         length: Int,
-        token: CallCancellationToken? = null
+        token: CallCancellationToken? = null,
+        accountId: String = WebDavAccount.PRIMARY_ID
     ): ByteArray {
         require(offset >= 0L) { "offset must be non-negative: $offset" }
         if (length <= 0) return ByteArray(0)
-        val knownTotal = contentLengthByUrl[url] ?: readPersistedLength(bookDirFor(url))?.also {
-            contentLengthByUrl[url] = it
+        val scopedKey = BookIdentity.buildBookId(accountId, url)
+        val knownTotal = contentLengthByUrl[scopedKey] ?: readPersistedLength(bookDirFor(scopedKey))?.also {
+            contentLengthByUrl[scopedKey] = it
         }
         val effectiveLen = if (knownTotal != null && knownTotal >= 0L) {
             min(length.toLong(), (knownTotal - offset).coerceAtLeast(0L)).toInt()
@@ -330,7 +346,7 @@ class DesktopDiskRangeCache(
         }
         if (effectiveLen <= 0) return ByteArray(0)
         val out = ByteArrayOutputStream(effectiveLen)
-        streamRange(url, offset, offset + effectiveLen - 1L, token) { bytes, len ->
+        streamRange(url, offset, offset + effectiveLen - 1L, token, accountId) { bytes, len ->
             out.write(bytes, 0, len)
         }
         return out.toByteArray()
@@ -339,6 +355,8 @@ class DesktopDiskRangeCache(
     @Throws(IOException::class)
     private fun streamAndCacheRun(
         url: String,
+        accountId: String,
+        scopedKey: String,
         bookDir: File,
         fetchStart: Long,
         fetchEnd: Long,
@@ -348,15 +366,28 @@ class DesktopDiskRangeCache(
         onChunk: (bytes: ByteArray, length: Int) -> Unit
     ): Long {
         var attempt = 0
+        var nextDeliverOffset = deliverFrom
+        var nextAlignedBlockOffset = if (fetchStart % blockSizeBytes.toLong() == 0L) {
+            fetchStart
+        } else {
+            ((fetchStart / blockSizeBytes.toLong()) + 1L) * blockSizeBytes.toLong()
+        }
+        var highestFetchedExclusive = fetchStart
+
         while (true) {
             attempt++
-            if (token?.isCanceled == true) return 0L
+            if (token?.isCanceled == true) return (highestFetchedExclusive - fetchStart).coerceAtLeast(0L)
+            val attemptFetchStart = min(nextAlignedBlockOffset, nextDeliverOffset).coerceAtLeast(fetchStart)
+            if (attemptFetchStart > fetchEnd) {
+                return (highestFetchedExclusive - fetchStart).coerceAtLeast(0L)
+            }
             val t0 = System.nanoTime()
             try {
                 val request = Request.Builder()
                     .url(url)
                     .get()
-                    .header("Range", "bytes=$fetchStart-$fetchEnd")
+                    .header(BasicAuthInterceptor.HEADER_ACCOUNT_ID, accountId)
+                    .header("Range", "bytes=$attemptFetchStart-$fetchEnd")
                     .build()
 
                 throughputMeter.recordTransferStart()
@@ -368,14 +399,14 @@ class DesktopDiskRangeCache(
                     if (code == 416) {
                         val parsedTotal = parseTotalLengthFromContentRange(response.header("Content-Range"))
                         if (parsedTotal > 0L) {
-                            contentLengthByUrl[url] = parsedTotal
+                            contentLengthByUrl[scopedKey] = parsedTotal
                             persistLength(bookDir, parsedTotal)
                         }
                         throughputMeter.recordTransferEnd()
-                        return 0L
+                        return (highestFetchedExclusive - fetchStart).coerceAtLeast(0L)
                     }
                     if (code == 401 || code == 403 || code == 404) {
-                        throw PermanentHttpException(code, "WebDAV HTTP $code for range $fetchStart-$fetchEnd")
+                        throw PermanentHttpException(code, "WebDAV HTTP $code for range $attemptFetchStart-$fetchEnd")
                     }
                     if (code != 206 && code != 200) {
                         throw IOException("Unexpected WebDAV HTTP $code")
@@ -385,7 +416,7 @@ class DesktopDiskRangeCache(
                         .takeIf { it > 0L }
                         ?: if (code == 200) response.header("Content-Length")?.toLongOrNull() ?: -1L else -1L
                     if (totalLen > 0L) {
-                        contentLengthByUrl[url] = totalLen
+                        contentLengthByUrl[scopedKey] = totalLen
                         persistLength(bookDir, totalLen)
                     }
 
@@ -393,20 +424,15 @@ class DesktopDiskRangeCache(
                     val wireBuf = ByteArray(32 * 1024)
                     val blockBuf = ByteArray(blockSizeBytes)
                     var blockFill = 0
-                    val firstAlignedBlockOffset = if (fetchStart % blockSizeBytes.toLong() == 0L) {
-                        fetchStart
-                    } else {
-                        ((fetchStart / blockSizeBytes.toLong()) + 1L) * blockSizeBytes.toLong()
-                    }
-                    var currentBlockIndex = firstAlignedBlockOffset / blockSizeBytes.toLong()
-                    var absolutePos = if (code == 200) 0L else fetchStart
-                    var totalFetchedFromStart = 0L
+                    val attemptAlignedStart = nextAlignedBlockOffset
+                    var currentBlockIndex = attemptAlignedStart / blockSizeBytes.toLong()
+                    var absolutePos = if (code == 200) 0L else attemptFetchStart
                     var firstByteLogged = false
 
                     while (true) {
                         if (token?.isCanceled == true) {
                             call.cancel()
-                            return totalFetchedFromStart
+                            return (highestFetchedExclusive - fetchStart).coerceAtLeast(0L)
                         }
                         val read = stream.read(wireBuf)
                         if (read <= 0) break
@@ -416,24 +442,24 @@ class DesktopDiskRangeCache(
                             val ttfbMs = (System.nanoTime() - t0) / 1_000_000L
                             CoreLogger.d(
                                 TAG,
-                                "HTTP $code TTFB=${ttfbMs}ms range=${fetchStart / 1024}KB-${fetchEnd / 1024}KB (${(fetchEnd - fetchStart + 1) / 1024}KB)"
+                                "HTTP $code TTFB=${ttfbMs}ms range=${attemptFetchStart / 1024}KB-${fetchEnd / 1024}KB (${(fetchEnd - attemptFetchStart + 1) / 1024}KB)"
                             )
                         }
 
                         throughputMeter.recordBytesTransferred(read)
 
-                        // Handle rare 200 OK full-body server by skipping bytes before fetchStart.
+                        // Handle rare 200 OK full-body server by skipping bytes before attemptFetchStart.
                         var srcOff = 0
                         var srcLen = read
-                        if (absolutePos + srcLen <= fetchStart) {
+                        if (absolutePos + srcLen <= attemptFetchStart) {
                             absolutePos += srcLen
                             continue
                         }
-                        if (absolutePos < fetchStart) {
-                            val skip = (fetchStart - absolutePos).toInt()
+                        if (absolutePos < attemptFetchStart) {
+                            val skip = (attemptFetchStart - absolutePos).toInt()
                             srcOff += skip
                             srcLen -= skip
-                            absolutePos = fetchStart
+                            absolutePos = attemptFetchStart
                         }
 
                         // Clamp if server sent beyond fetchEnd.
@@ -448,8 +474,8 @@ class DesktopDiskRangeCache(
 
                         // 1. Accumulate aligned 512 KB disk blocks (skipping any partial leading block
                         // when we started mid-block for instant seek) and flush completed blocks FIRST.
-                        if (absolutePos + srcLen > firstAlignedBlockOffset) {
-                            val skipToAligned = (firstAlignedBlockOffset - absolutePos).coerceAtLeast(0L).toInt()
+                        if (absolutePos + srcLen > attemptAlignedStart) {
+                            val skipToAligned = (attemptAlignedStart - absolutePos).coerceAtLeast(0L).toInt()
                             var remOff = srcOff + skipToAligned
                             var remLen = srcLen - skipToAligned
                             while (remLen > 0) {
@@ -463,16 +489,18 @@ class DesktopDiskRangeCache(
                                     writeBlockAtomically(bookDir, currentBlockIndex, blockBuf, blockSizeBytes)
                                     inFlightBlockLatches.remove("${bookDir.name}:$currentBlockIndex")?.latch?.countDown()
                                     currentBlockIndex++
+                                    nextAlignedBlockOffset += blockSizeBytes.toLong()
                                     blockFill = 0
                                 }
                             }
                         }
 
-                        // 2. Immediately stream relevant slice to downstream listener (libmpv) — zero waiting!
+                        // 2. Immediately stream ONLY undelivered bytes (>= nextDeliverOffset) to downstream
+                        // listener (libmpv), guaranteeing zero duplicate bytes across mid-stream retries!
                         val sliceStart = absolutePos
                         val sliceEndInclusive = absolutePos + srcLen - 1L
-                        if (sliceEndInclusive >= deliverFrom && sliceStart <= deliverEndInclusive) {
-                            val dStart = maxOf(sliceStart, deliverFrom)
+                        if (sliceEndInclusive >= nextDeliverOffset && sliceStart <= deliverEndInclusive) {
+                            val dStart = maxOf(sliceStart, nextDeliverOffset)
                             val dEnd = min(sliceEndInclusive, deliverEndInclusive)
                             val dOffsetInWire = srcOff + (dStart - sliceStart).toInt()
                             val dLen = (dEnd - dStart + 1L).toInt()
@@ -482,6 +510,7 @@ class DesktopDiskRangeCache(
                                 } else {
                                     onChunk(wireBuf.copyOfRange(dOffsetInWire, dOffsetInWire + dLen), dLen)
                                 }
+                                nextDeliverOffset = dEnd + 1L
                             } catch (downstreamClosed: IOException) {
                                 // libmpv closed socket (seek/stop) -> abort upstream HTTP immediately!
                                 call.cancel()
@@ -490,10 +519,30 @@ class DesktopDiskRangeCache(
                         }
 
                         absolutePos += srcLen
-                        totalFetchedFromStart += srcLen
+                        if (absolutePos > highestFetchedExclusive) {
+                            highestFetchedExclusive = absolutePos
+                        }
                         if (absolutePos > fetchEnd) {
                             break
                         }
+                    }
+
+                    // Detect premature TCP FIN truncation before fetchEnd (and before remote EOF)
+                    // so the retry loop seamlessly resumes from nextDeliverOffset without losing bytes.
+                    val expectedEndExclusive = if (totalLen > 0L) {
+                        min(fetchEnd + 1L, totalLen)
+                    } else {
+                        fetchEnd + 1L
+                    }
+                    if (token?.isCanceled != true && absolutePos < expectedEndExclusive) {
+                        if (nextDeliverOffset > deliverEndInclusive) {
+                            throughputMeter.recordTransferEnd()
+                            evictIfNeeded()
+                            return (highestFetchedExclusive - fetchStart).coerceAtLeast(0L)
+                        }
+                        throw EOFException(
+                            "Truncated WebDAV range at $absolutePos (expected $expectedEndExclusive)"
+                        )
                     }
 
                     // Persist final partial EOF block if we reached exact end of file.
@@ -502,7 +551,7 @@ class DesktopDiskRangeCache(
                     }
                     throughputMeter.recordTransferEnd()
                     evictIfNeeded()
-                    return totalFetchedFromStart
+                    return (highestFetchedExclusive - fetchStart).coerceAtLeast(0L)
                 }
                 } finally {
                     token?.clearActiveCall()
@@ -510,7 +559,7 @@ class DesktopDiskRangeCache(
             } catch (e: PermanentHttpException) {
                 throw e
             } catch (e: IOException) {
-                if (token?.isCanceled == true) return 0L
+                if (token?.isCanceled == true) return (highestFetchedExclusive - fetchStart).coerceAtLeast(0L)
                 // If downstream closed the socket, don't retry!
                 if (e.message?.contains("Socket closed", ignoreCase = true) == true ||
                     e.message?.contains("Broken pipe", ignoreCase = true) == true ||
@@ -518,9 +567,17 @@ class DesktopDiskRangeCache(
                 ) {
                     throw e
                 }
+                // If all caller-requested bytes were already delivered and only trailing cache-ahead failed, return cleanly.
+                if (nextDeliverOffset > deliverEndInclusive) {
+                    throughputMeter.recordTransferEnd()
+                    return (highestFetchedExclusive - fetchStart).coerceAtLeast(0L)
+                }
                 val delayMs = RetryBackoffPolicy.calculateRetryDelayMs(attempt, isPermanentError = false)
                 if (delayMs == RetryBackoffPolicy.NO_RETRY_MS) throw e
-                CoreLogger.w(TAG, "Streaming range retry #$attempt after ${delayMs}ms (${e.javaClass.simpleName})")
+                CoreLogger.w(
+                    TAG,
+                    "Streaming range retry #$attempt after ${delayMs}ms (${e.javaClass.simpleName}, resumeAt=${nextDeliverOffset / 1024}KB)"
+                )
                 onTransientError(attempt, delayMs)
                 try {
                     Thread.sleep(delayMs)
@@ -586,6 +643,7 @@ class DesktopDiskRangeCache(
     @Throws(IOException::class)
     private fun fetchRangeWithRetry(
         url: String,
+        accountId: String,
         startOffset: Long,
         endOffset: Long,
         token: CallCancellationToken?
@@ -598,6 +656,7 @@ class DesktopDiskRangeCache(
                 val request = Request.Builder()
                     .url(url)
                     .get()
+                    .header(BasicAuthInterceptor.HEADER_ACCOUNT_ID, accountId)
                     .header("Range", "bytes=$startOffset-$endOffset")
                     .build()
 
@@ -657,8 +716,12 @@ class DesktopDiskRangeCache(
     }
 
     @Throws(IOException::class)
-    private fun probeContentLength(url: String): Long {
-        val headReq = Request.Builder().url(url).head().build()
+    private fun probeContentLength(url: String, accountId: String): Long {
+        val headReq = Request.Builder()
+            .url(url)
+            .head()
+            .header(BasicAuthInterceptor.HEADER_ACCOUNT_ID, accountId)
+            .build()
         runCatching {
             httpClient.newCall(headReq).execute().use { resp ->
                 if (resp.isSuccessful) {
@@ -670,6 +733,7 @@ class DesktopDiskRangeCache(
         val rangeReq = Request.Builder()
             .url(url)
             .get()
+            .header(BasicAuthInterceptor.HEADER_ACCOUNT_ID, accountId)
             .header("Range", "bytes=0-0")
             .build()
         httpClient.newCall(rangeReq).execute().use { resp ->

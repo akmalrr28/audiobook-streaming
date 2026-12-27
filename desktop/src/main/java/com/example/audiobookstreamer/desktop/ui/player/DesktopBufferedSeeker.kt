@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +22,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
+import com.example.audiobookstreamer.desktop.ui.common.handPointer
 
 /**
  * YouTube-style 3-layer media seeker carrying Android's exact visual language:
@@ -38,6 +40,7 @@ fun DesktopBufferedSeeker(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isDragged by interactionSource.collectIsDraggedAsState()
+    val isHovered by interactionSource.collectIsHoveredAsState()
 
     val clampedValue = value.coerceIn(0f, 1f)
     val clampedBuffered = bufferedFraction.coerceIn(0f, 1f)
@@ -61,7 +64,11 @@ fun DesktopBufferedSeeker(
         enabled = enabled,
         interactionSource = interactionSource,
         thumb = {
-            val thumbSize = if (isDragged) 16.dp else 13.dp
+            val thumbSize = when {
+                isDragged -> 16.dp
+                isHovered -> 14.dp
+                else -> 12.dp
+            }
             Box(
                 modifier = Modifier.size(18.dp),
                 contentAlignment = Alignment.Center
@@ -111,6 +118,6 @@ fun DesktopBufferedSeeker(
                 }
             }
         },
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth().handPointer(enabled)
     )
 }

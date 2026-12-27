@@ -45,6 +45,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 /**
  * Coordinates Windows Desktop playback lifecycle over [DesktopAudioEngine] (`libmpv`),
@@ -91,6 +92,8 @@ class DesktopPlaybackController(
     @Volatile private var pendingDeferredChapters: Boolean = false
     @Volatile private var pendingDeferredCover: Boolean = false
     @Volatile private var suppressNextEndFile: Boolean = false
+    @Volatile private var pendingSeekTargetMs: Long = -1L
+    @Volatile private var pendingSeekDeadlineNanos: Long = 0L
 
     private var loadJob: Job? = null
     private var chapterJob: Job? = null
@@ -156,6 +159,17 @@ class DesktopPlaybackController(
                     (lazyStreamBaseMs + positionMs).coerceIn(0L, lastKnownDurationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
                 } else {
                     positionMs
+                }
+                val expectedSeekTarget = pendingSeekTargetMs
+                if (expectedSeekTarget >= 0L) {
+                    if (abs(absoluteMs - expectedSeekTarget) <= SEEK_SETTLE_TOLERANCE_MS) {
+                        pendingSeekTargetMs = -1L
+                    } else if (System.nanoTime() < pendingSeekDeadlineNanos) {
+                        // Drop queued pre-seek time-pos events so async pause-rewind/seeks never snap back.
+                        return
+                    } else {
+                        pendingSeekTargetMs = -1L
+                    }
                 }
                 lastKnownPositionMs = absoluteMs
                 stateStore.update { current ->
@@ -249,7 +263,7 @@ class DesktopPlaybackController(
 
             // Save previous book locally immediately and push WebDAV sync in the background
             // so switching books never blocks on a 1–2s WebDAV PUT round-trip.
-            if (activeBook != null && activeBook?.url != book.url) {
+            if (activeBook != null && activeBook?.bookId != book.bookId) {
                 persistCurrentProgress(applyPauseRewind = stateStore.current.isPlaying, pushSync = false)
                 scope.launch {
                     delay(400L)
@@ -260,7 +274,7 @@ class DesktopPlaybackController(
             if (!engine.isAvailable) {
                 stateStore.update {
                     it.copy(
-                        activeBookId = book.url,
+                        activeBookId = book.bookId,
                         activeBookTitle = book.name,
                         status = PlaybackStatus.ERROR,
                         isPlaying = false,
@@ -275,7 +289,7 @@ class DesktopPlaybackController(
                 runCatching { onSyncPullBeforeLoad() }
             }
 
-            val saved = progressStore.getProgress(book.url)
+            val saved = progressStore.getProgress(book.bookId)
             // Saved progress is already rewound once on pause/stop/book-switch (matching Android);
             // restore the exact saved position here to prevent double-rewinding.
             val resumePositionMs = ResumePositionCalculator.computeResumePositionMs(
@@ -284,8 +298,8 @@ class DesktopPlaybackController(
                 rewindMs = 0L
             )
             val speed = PlaybackSpeedConfig.clampAndSnap(saved?.playbackSpeed ?: PlaybackSpeedConfig.DEFAULT_SPEED)
-            val cachedChapters = chapterStore.getChapters(book.url)
-            val coverPath = coverRepository.getExistingCoverPath(book.url)
+            val cachedChapters = chapterStore.getChapters(book.bookId)
+            val coverPath = coverRepository.getExistingCoverPath(book.bookId)
 
             activeBook = book
             activeLazyHeader = null
@@ -297,6 +311,7 @@ class DesktopPlaybackController(
             reconnectAttempt = 0
             pendingDeferredChapters = false
             pendingDeferredCover = false
+            pendingSeekTargetMs = -1L
             diskCache.resetTransferStats()
 
             stateStore.set(
@@ -306,7 +321,7 @@ class DesktopPlaybackController(
                     currentPositionMs = resumePositionMs,
                     bufferedPositionMs = resumePositionMs,
                     durationMs = saved?.durationMs ?: 0L,
-                    activeBookId = book.url,
+                    activeBookId = book.bookId,
                     activeBookTitle = book.name,
                     activeCoverPath = coverPath,
                     playbackSpeed = speed,
@@ -320,19 +335,19 @@ class DesktopPlaybackController(
             var lazyHeader: LazyMp4Header? = null
             if (SupportedAudioFormats.isMp4Container(book.name)) {
                 val tProbe = System.nanoTime()
-                val cached = headerCache.get(book.url)
+                val cached = headerCache.get(book.bookId)
                 lazyHeader = if (cached != null) {
                     CoreLogger.i(TAG, "LazyMp4 header cache HIT in ${(System.nanoTime() - tProbe) / 1_000_000L}ms")
                     cached
                 } else {
                     runCatching {
                         val reader = PagedByteRangeReader(
-                            delegate = OkHttpCachedByteRangeReader(diskCache, book.url),
+                            delegate = OkHttpCachedByteRangeReader(diskCache, book.url, book.accountId),
                             pageSizeBytes = 128 * 1024,
                             maxCachedPages = 8
                         )
                         LazyMp4HeaderParser.parse(reader).also { parsed ->
-                            headerCache.put(book.url, parsed)
+                            headerCache.put(book.bookId, parsed)
                             CoreLogger.i(TAG, "LazyMp4 header PROBED in ${(System.nanoTime() - tProbe) / 1_000_000L}ms")
                         }
                     }.onFailure { err ->
@@ -362,7 +377,8 @@ class DesktopPlaybackController(
                     remoteUrl = book.url,
                     header = resolvedLazyHeader,
                     startMs = resumePositionMs,
-                    generation = gen
+                    generation = gen,
+                    accountId = book.accountId
                 )
                 engine.load(
                     url = lazyUrl,
@@ -376,7 +392,7 @@ class DesktopPlaybackController(
                     stateStore.update { it.copy(chapterLoadState = ChapterLoadState.UNAVAILABLE) }
                 }
                 val ext = "." + book.name.substringAfterLast('.', "m4b")
-                val proxyUrl = proxy.proxyUrlFor(book.url, ext)
+                val proxyUrl = proxy.proxyUrlFor(book.url, ext, book.accountId)
                 engine.load(
                     url = proxyUrl,
                     startPositionMs = resumePositionMs,
@@ -422,14 +438,20 @@ class DesktopPlaybackController(
             if (target != lastKnownPositionMs) {
                 val previousPosMs = lastKnownPositionMs
                 lastKnownPositionMs = target
+                markPendingSeek(target)
                 val header = activeLazyHeader
                 val book = activeBook
                 if (header != null && book != null) {
-                    if (canSeekInLazyBuffer(target, referencePositionMs = previousPosMs)) {
-                        // Target is already inside libmpv's RAM demuxer cache -> 0 ms seek, 0 HTTP I/O!
+                    val inBuffer = canSeekInLazyBuffer(target, referencePositionMs = previousPosMs)
+                    CoreLogger.d(
+                        TAG,
+                        "pause rewind: ${previousPosMs}ms -> ${target}ms (configured=${settings.pauseRewindSeconds}s, inBuffer=$inBuffer)"
+                    )
+                    if (inBuffer) {
+                        // Target is verified inside libmpv's seekable RAM cache -> 0 ms exact seek!
                         engine.seekTo((target - lazyStreamBaseMs).coerceAtLeast(0L))
                     } else {
-                        // For Lazy ADTS outside cache, reload stream paused at the rewound timestamp.
+                        // Outside actual seekable RAM cache -> reload Lazy ADTS paused at the exact rewound timestamp.
                         reloadLazyStreamAt(book, header, target, playWhenReady = false)
                     }
                 } else {
@@ -453,6 +475,7 @@ class DesktopPlaybackController(
         val clamped = positionMs.coerceIn(0L, lastKnownDurationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
         val previousPosMs = lastKnownPositionMs
         lastKnownPositionMs = clamped
+        markPendingSeek(clamped)
         val header = activeLazyHeader
         val book = activeBook
         if (header != null && book != null) {
@@ -490,11 +513,22 @@ class DesktopPlaybackController(
         scope.launch { persistCurrentProgress(applyPauseRewind = false, pushSync = false) }
     }
 
+    private fun markPendingSeek(targetMs: Long) {
+        pendingSeekTargetMs = targetMs
+        pendingSeekDeadlineNanos = System.nanoTime() + SEEK_SETTLE_GRACE_NANOS
+    }
+
     private fun canSeekInLazyBuffer(
         targetMs: Long,
         referencePositionMs: Long = lastKnownPositionMs
     ): Boolean {
         if (!hasReachedReady) return false
+        val actualRange = engine.seekableCacheRangeMs()
+        if (actualRange != null) {
+            val actualMinMs = lazyStreamBaseMs + actualRange.first + BACKWARD_CACHE_SAFETY_MARGIN_MS
+            val actualMaxMs = lazyStreamBaseMs + (actualRange.second - FORWARD_CACHE_SAFETY_MARGIN_MS).coerceAtLeast(0L)
+            return targetMs in actualMinMs..actualMaxMs
+        }
         val minCachedMs = maxOf(lazyStreamBaseMs, referencePositionMs - MAX_BACKWARD_CACHE_SEEK_MS)
         val maxCachedMs = maxOf(referencePositionMs, stateStore.current.bufferedPositionMs - FORWARD_CACHE_SAFETY_MARGIN_MS)
         return targetMs in minCachedMs..maxCachedMs
@@ -514,7 +548,8 @@ class DesktopPlaybackController(
             remoteUrl = book.url,
             header = header,
             startMs = targetMs,
-            generation = gen
+            generation = gen,
+            accountId = book.accountId
         )
         engine.load(
             url = lazyUrl,
@@ -565,7 +600,7 @@ class DesktopPlaybackController(
         activeSpeed = clamped
         engine.setSpeed(clamped)
         stateStore.update { it.copy(playbackSpeed = clamped) }
-        val bookId = activeBook?.url ?: return
+        val bookId = activeBook?.bookId ?: return
         scope.launch {
             progressStore.updatePlaybackSpeed(bookId, clamped)
             runCatching { onSyncPushAfterSave() }
@@ -629,19 +664,19 @@ class DesktopPlaybackController(
         chapterJob = scope.launch {
             // Brief yield so initial audio buffer settles first on single-stream WebDAV.
             delay(1_200L)
-            if (activeBook?.url != book.url) return@launch
+            if (activeBook?.bookId != book.bookId) return@launch
             runCatching {
                 val pagedReader = PagedByteRangeReader(
-                    delegate = OkHttpCachedByteRangeReader(diskCache, book.url),
+                    delegate = OkHttpCachedByteRangeReader(diskCache, book.url, book.accountId),
                     pageSizeBytes = 128 * 1024,
                     maxCachedPages = 6
                 )
                 if (needChapters) {
                     val chapters = LazyMp4ChapterLoader.loadChapters(header, pagedReader)
                     if (chapters.isNotEmpty()) {
-                        chapterStore.saveChapters(book.url, chapters)
+                        chapterStore.saveChapters(book.bookId, chapters)
                         stateStore.update { cur ->
-                            if (cur.activeBookId != book.url) cur
+                            if (cur.activeBookId != book.bookId) cur
                             else cur.copy(
                                 chapters = chapters,
                                 chapterLoadState = ChapterLoadState.LOADED,
@@ -653,7 +688,7 @@ class DesktopPlaybackController(
                         }
                     } else {
                         stateStore.update { cur ->
-                            if (cur.activeBookId == book.url) cur.copy(chapterLoadState = ChapterLoadState.UNAVAILABLE)
+                            if (cur.activeBookId == book.bookId) cur.copy(chapterLoadState = ChapterLoadState.UNAVAILABLE)
                             else cur
                         }
                     }
@@ -661,10 +696,10 @@ class DesktopPlaybackController(
                 if (needCover) {
                     val coverBytes = LazyMp4CoverLoader.loadCoverBytes(header, pagedReader)
                     if (coverBytes != null && coverBytes.isNotEmpty()) {
-                        val savedPath = coverRepository.saveCoverBytes(book.url, coverBytes)
+                        val savedPath = coverRepository.saveCoverBytes(book.bookId, coverBytes)
                         if (savedPath != null) {
                             stateStore.update { cur ->
-                                if (cur.activeBookId == book.url) cur.copy(activeCoverPath = savedPath)
+                                if (cur.activeBookId == book.bookId) cur.copy(activeCoverPath = savedPath)
                                 else cur
                             }
                         }
@@ -674,7 +709,7 @@ class DesktopPlaybackController(
                 CoreLogger.w(TAG, "Deferred MP4 chapter/cover probe failed: ${err.message}")
                 if (needChapters) {
                     stateStore.update { cur ->
-                        if (cur.activeBookId == book.url) cur.copy(chapterLoadState = ChapterLoadState.UNAVAILABLE)
+                        if (cur.activeBookId == book.bookId) cur.copy(chapterLoadState = ChapterLoadState.UNAVAILABLE)
                         else cur
                     }
                 }
@@ -722,13 +757,13 @@ class DesktopPlaybackController(
         }
         reconnectJob = scope.launch {
             delay(delayMs)
-            if (activeBook?.url != book.url) return@launch
+            if (activeBook?.bookId != book.bookId) return@launch
             val header = activeLazyHeader
             if (header != null) {
                 reloadLazyStreamAt(book, header, lastKnownPositionMs, playWhenReady = true)
             } else {
                 val ext = "." + book.name.substringAfterLast('.', "m4b")
-                val proxyUrl = proxy.proxyUrlFor(book.url, ext)
+                val proxyUrl = proxy.proxyUrlFor(book.url, ext, book.accountId)
                 engine.load(
                     url = proxyUrl,
                     startPositionMs = lastKnownPositionMs,
@@ -756,7 +791,7 @@ class DesktopPlaybackController(
             }
             progressStore.upsert(
                 BookProgress(
-                    bookId = book.url,
+                    bookId = book.bookId,
                     title = book.name,
                     relativePath = book.relativePath,
                     positionMs = positionToSave.coerceAtLeast(0L),
@@ -785,8 +820,11 @@ class DesktopPlaybackController(
     private companion object {
         const val TAG = "DesktopPlaybackCtrl"
         const val AUTO_SAVE_INTERVAL_MS = 5_000L
-        const val MAX_BACKWARD_CACHE_SEEK_MS = 180_000L // matches libmpv demuxer-max-back-bytes=4MiB
+        const val MAX_BACKWARD_CACHE_SEEK_MS = 180_000L // fallback when demuxer-cache-state is unavailable
+        const val BACKWARD_CACHE_SAFETY_MARGIN_MS = 500L
         const val FORWARD_CACHE_SAFETY_MARGIN_MS = 2_000L
+        const val SEEK_SETTLE_GRACE_NANOS = 700_000_000L
+        const val SEEK_SETTLE_TOLERANCE_MS = 1_500L
         const val SHUTDOWN_SYNC_TIMEOUT_MS = 2_000L
     }
 }

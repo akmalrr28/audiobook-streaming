@@ -67,6 +67,12 @@ class LibraryCollectionRepositoryTest {
             membershipsFlow.value = existing.values.toList()
         }
 
+        override suspend fun deleteMembership(collectionId: Long, bookId: String) {
+            membershipsFlow.value = membershipsFlow.value.filterNot {
+                it.collectionId == collectionId && it.bookId == bookId
+            }
+        }
+
         override suspend fun clearMembershipsForCollection(collectionId: Long) {
             membershipsFlow.value = membershipsFlow.value.filterNot { it.collectionId == collectionId }
         }

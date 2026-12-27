@@ -28,6 +28,9 @@ interface BookCollectionDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMemberships(memberships: List<CollectionBookEntity>)
 
+    @Query("DELETE FROM collection_books WHERE collection_id = :collectionId AND book_id = :bookId")
+    suspend fun deleteMembership(collectionId: Long, bookId: String)
+
     @Query("DELETE FROM collection_books WHERE collection_id = :collectionId")
     suspend fun clearMembershipsForCollection(collectionId: Long)
 

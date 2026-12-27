@@ -38,6 +38,11 @@ class ProgressRepositoryTest {
             val current = entries.value[bookId] ?: return
             entries.value = entries.value + (bookId to current.copy(playbackSpeed = speed))
         }
+
+        override suspend fun resetPosition(bookId: String, updatedAtMs: Long) {
+            val current = entries.value[bookId] ?: return
+            entries.value = entries.value + (bookId to current.copy(positionMs = 0L, lastPlayedAt = updatedAtMs))
+        }
     }
 
     @Test
@@ -93,5 +98,25 @@ class ProgressRepositoryTest {
         assertEquals(1.75f, repo.getProgress(bookA)?.playbackSpeed ?: 0f, 0.001f)
         assertEquals(90_000L, repo.getProgress(bookA)?.positionMs)
         assertEquals(1.0f, repo.getProgress(bookB)?.playbackSpeed ?: 0f, 0.001f)
+    }
+
+    @Test
+    fun resetsProgressAndMarksBookAsFinished() = runBlocking {
+        var now = 10_000L
+        val repo = ProgressRepository(FakeBookProgressDao(), clockMs = { now })
+        val bookId = "acc://acct_1234567890ab|https://app.koofr.net/dav/Koofr/Audiobook/Dune.m4b"
+
+        repo.saveProgress(bookId, "Dune.m4b", "Audiobook/Dune.m4b", 120_000L, 600_000L, 1.25f)
+        now = 20_000L
+        repo.resetProgress(bookId)
+        assertEquals(0L, repo.getProgress(bookId)?.positionMs)
+        assertEquals(20_000L, repo.getProgress(bookId)?.lastPlayedAt)
+
+        now = 30_000L
+        repo.markAsFinished(bookId, "Dune.m4b", "Audiobook/Dune.m4b", knownDurationMs = 600_000L)
+        val finished = repo.getProgress(bookId)
+        assertEquals(600_000L, finished?.positionMs)
+        assertEquals(600_000L, finished?.durationMs)
+        assertEquals(1.25f, finished?.playbackSpeed ?: 0f, 0.001f)
     }
 }

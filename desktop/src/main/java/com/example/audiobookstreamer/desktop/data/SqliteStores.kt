@@ -2,6 +2,8 @@ package com.example.audiobookstreamer.desktop.data
 
 import com.example.audiobookstreamer.data.library.BookCollection
 import com.example.audiobookstreamer.data.model.BookChapter
+import com.example.audiobookstreamer.data.model.BookIdentity
+import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.storage.BookChapterStore
 import com.example.audiobookstreamer.data.storage.BookCollectionStore
@@ -212,19 +214,20 @@ class SqliteLibraryBookStore(
     override suspend fun replaceCachedBooks(books: List<WebDavItem>) {
         withContext(Dispatchers.IO) {
             val now = nowProvider()
-            val flat = books.asSequence().filter { !it.isDirectory }.distinctBy { it.url }.toList()
+            val flat = books.asSequence().filter { !it.isDirectory }.distinctBy { it.bookId }.toList()
             db.inTransaction { conn ->
                 conn.createStatement().use { it.executeUpdate("DELETE FROM library_books") }
                 if (flat.isNotEmpty()) {
                     conn.prepareStatement(
-                        "INSERT INTO library_books (book_id, name, relative_path, size_bytes, synced_at_ms) VALUES (?, ?, ?, ?, ?)"
+                        "INSERT INTO library_books (book_id, name, relative_path, size_bytes, synced_at_ms, account_id) VALUES (?, ?, ?, ?, ?, ?)"
                     ).use { ps ->
                         for (item in flat) {
-                            ps.setString(1, item.url)
+                            ps.setString(1, item.bookId)
                             ps.setString(2, item.name)
                             ps.setString(3, item.relativePath)
                             if (item.sizeBytes != null) ps.setLong(4, item.sizeBytes!!) else ps.setNull(4, Types.INTEGER)
                             ps.setLong(5, now)
+                            ps.setString(6, item.accountId)
                             ps.addBatch()
                         }
                         ps.executeBatch()
@@ -246,20 +249,25 @@ class SqliteLibraryBookStore(
 
     private fun queryAll(): List<WebDavItem> = db.withConnection { conn ->
         conn.prepareStatement(
-            "SELECT book_id, name, relative_path, size_bytes FROM library_books ORDER BY name COLLATE NOCASE ASC"
+            "SELECT book_id, name, relative_path, size_bytes, account_id FROM library_books ORDER BY name COLLATE NOCASE ASC"
         ).use { ps ->
             ps.executeQuery().use { rs ->
                 val list = mutableListOf<WebDavItem>()
                 while (rs.next()) {
+                    val bookId = rs.getString(1)
                     val sizeObj = rs.getObject(4)
                     val sizeBytes = if (sizeObj == null) null else rs.getLong(4)
+                    val accountId = rs.getString(5)?.takeIf { it.isNotBlank() }
+                        ?: BookIdentity.extractAccountId(bookId)
                     list.add(
                         WebDavItem(
                             name = rs.getString(2),
-                            url = rs.getString(1),
+                            url = BookIdentity.extractRemoteUrl(bookId),
                             relativePath = rs.getString(3),
                             isDirectory = false,
-                            sizeBytes = sizeBytes
+                            sizeBytes = sizeBytes,
+                            accountId = accountId,
+                            bookId = bookId
                         )
                     )
                 }
@@ -357,6 +365,19 @@ class SqliteCollectionStore(
                 }
                 if (distinctIds.isNotEmpty()) {
                     insertMemberships(conn, collectionId, distinctIds, now)
+                }
+            }
+            revision.value++
+        }
+    }
+
+    suspend fun removeBookFromCollection(collectionId: Long, bookId: String) {
+        withContext(Dispatchers.IO) {
+            db.withConnection { conn ->
+                conn.prepareStatement("DELETE FROM collection_books WHERE collection_id = ? AND book_id = ?").use { ps ->
+                    ps.setLong(1, collectionId)
+                    ps.setString(2, bookId)
+                    ps.executeUpdate()
                 }
             }
             revision.value++

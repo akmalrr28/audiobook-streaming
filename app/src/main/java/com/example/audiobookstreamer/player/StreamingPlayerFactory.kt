@@ -16,6 +16,7 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mp3.Mp3Extractor
 import androidx.media3.extractor.mp4.Mp4Extractor
 import com.example.audiobookstreamer.data.model.BookChapter
+import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.webdav.WebDavNetworkPool
 import com.example.audiobookstreamer.player.lazymp4.ByteRangeReader
@@ -43,10 +44,11 @@ object StreamingPlayerFactory {
         shouldLoadLazyChapters: (bookId: String) -> Boolean,
         onLazyChaptersLoaded: (bookId: String, chapters: List<BookChapter>) -> Unit,
         headerCache: LazyMp4HeaderCache? = null,
-        onLazyMetadataHook: ((bookId: String, header: LazyMp4Header, reader: ByteRangeReader) -> Unit)? = null
+        onLazyMetadataHook: ((bookId: String, header: LazyMp4Header, reader: ByteRangeReader) -> Unit)? = null,
+        activeAccountIdProvider: () -> String = { WebDavAccount.PRIMARY_ID }
     ): ExoPlayer {
         val okHttpClient = WebDavNetworkPool.baseClient.newBuilder()
-            .addInterceptor(BasicAuthInterceptor(settingsProvider))
+            .addInterceptor(BasicAuthInterceptor(settingsProvider, activeAccountIdProvider))
             .addNetworkInterceptor(RangeTrackingInterceptor(onDiagnosticsUpdated = onRangeDiagnostics))
             .build()
 

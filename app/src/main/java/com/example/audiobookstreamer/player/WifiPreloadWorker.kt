@@ -14,6 +14,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.audiobookstreamer.AudiobookApplication
+import com.example.audiobookstreamer.data.model.BookIdentity
 import com.example.audiobookstreamer.data.progress.ResumePositionCalculator
 import com.example.audiobookstreamer.data.webdav.WebDavNetworkPool
 import kotlinx.coroutines.CancellationException
@@ -48,12 +49,14 @@ class WifiPreloadWorker(
 
         val targetBook = app.progressRepository.observeLastPlayed().first()
             ?: return@withContext Result.success()
-        val bookUrl = targetBook.bookId
-        if (bookUrl.isBlank()) return@withContext Result.success()
+        val bookId = targetBook.bookId
+        if (bookId.isBlank()) return@withContext Result.success()
+        val accountId = BookIdentity.extractAccountId(bookId)
+        val bookUrl = BookIdentity.extractRemoteUrl(bookId)
 
         val cache = app.mediaCacheManager.getOrCreateCache(settings.maxCacheSizeMb)
         val okHttpClient = WebDavNetworkPool.baseClient.newBuilder()
-            .addInterceptor(BasicAuthInterceptor { settings })
+            .addInterceptor(BasicAuthInterceptor(settingsProvider = { settings }, defaultAccountIdProvider = { accountId }))
             .build()
 
         val cacheSinkFactory = CacheDataSink.Factory()
@@ -69,15 +72,15 @@ class WifiPreloadWorker(
             .createDataSourceForDownloading()
 
         try {
-            val knownTotalBytes = ContentMetadata.getContentLength(cache.getContentMetadata(bookUrl))
+            val knownTotalBytes = ContentMetadata.getContentLength(cache.getContentMetadata(bookId))
             val headerRange = WifiPreloadPlanner.computeHeaderRange(knownTotalBytes)
-            preloadRange(app, cacheDataSource, bookUrl, headerRange)
+            preloadRange(app, cacheDataSource, bookUrl, bookId, headerRange)
 
             if (isStopped || isPlaybackBusy(app)) {
                 return@withContext Result.success()
             }
 
-            val updatedTotalBytes = ContentMetadata.getContentLength(cache.getContentMetadata(bookUrl))
+            val updatedTotalBytes = ContentMetadata.getContentLength(cache.getContentMetadata(bookId))
             val resumeMs = ResumePositionCalculator.computeResumePositionMs(
                 savedPositionMs = targetBook.positionMs,
                 durationMs = targetBook.durationMs.takeIf { it > 0L }
@@ -88,7 +91,7 @@ class WifiPreloadWorker(
                 durationMs = targetBook.durationMs
             )
             if (resumeRange != null) {
-                preloadRange(app, cacheDataSource, bookUrl, resumeRange)
+                preloadRange(app, cacheDataSource, bookUrl, bookId, resumeRange)
             }
 
             app.mediaCacheManager.refreshCacheSize()
@@ -109,11 +112,13 @@ class WifiPreloadWorker(
         app: AudiobookApplication,
         cacheDataSource: CacheDataSource,
         bookUrl: String,
+        cacheKey: String,
         range: ByteRangePlan
     ) {
         if (range.lengthBytes <= 0L) return
         val dataSpec = DataSpec.Builder()
             .setUri(Uri.parse(bookUrl))
+            .setKey(cacheKey)
             .setPosition(range.offsetBytes)
             .setLength(range.lengthBytes)
             .build()

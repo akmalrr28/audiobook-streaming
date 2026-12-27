@@ -58,10 +58,8 @@ class DesktopAppContainer(
         deviceName = runCatching { InetAddress.getLocalHost().hostName }.getOrDefault("Windows-PC")
     )
 
-    @Volatile
-    var latestSettings: WebDavSettings = runCatching {
-        kotlinx.coroutines.runBlocking { settingsRepository.currentSettings() }
-    }.getOrDefault(WebDavSettings())
+    val latestSettings: WebDavSettings
+        get() = settingsRepository.currentSettingsSnapshot
 
     val diskCache: DesktopDiskRangeCache = DesktopDiskRangeCache(
         cacheDir = paths.audioCacheDir,

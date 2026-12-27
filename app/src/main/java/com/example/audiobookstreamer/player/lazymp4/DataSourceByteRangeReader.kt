@@ -18,7 +18,8 @@ import kotlin.math.min
 @OptIn(UnstableApi::class)
 class DataSourceByteRangeReader(
     private val dataSourceFactory: DataSource.Factory,
-    private val uri: Uri
+    private val uri: Uri,
+    private val cacheKey: String? = null
 ) : ByteRangeReader {
 
     @Volatile
@@ -38,11 +39,14 @@ class DataSourceByteRangeReader(
         if (clampedLength <= 0L) return ByteArray(0)
 
         val dataSource = dataSourceFactory.createDataSource()
-        val dataSpec = DataSpec.Builder()
+        val specBuilder = DataSpec.Builder()
             .setUri(uri)
             .setPosition(offset)
             .setLength(clampedLength)
-            .build()
+        if (!cacheKey.isNullOrBlank()) {
+            specBuilder.setKey(cacheKey)
+        }
+        val dataSpec = specBuilder.build()
 
         try {
             val openLength = dataSource.open(dataSpec)

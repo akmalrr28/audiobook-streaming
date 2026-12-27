@@ -1,6 +1,8 @@
 package com.example.audiobookstreamer.data.webdav
 
 import com.example.audiobookstreamer.core.CoreLogger
+import com.example.audiobookstreamer.data.model.BookIdentity
+import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.player.BasicAuthInterceptor
@@ -157,6 +159,75 @@ class WebDavClient(
             compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }
         )
         Result.success(sorted)
+    }
+
+    /**
+     * Aggregated scan outcome across multiple enabled WebDAV accounts.
+     * [accountErrors] maps `accountName -> errorMessage` for any accounts that failed while
+     * other accounts succeeded.
+     */
+    data class MultiAccountScanResult(
+        val books: List<WebDavItem>,
+        val accountErrors: Map<String, String> = emptyMap()
+    )
+
+    /**
+     * Sequentially scans every enabled [WebDavAccount] and merges all discovered audiobooks into
+     * one unified flat list, tagging each [WebDavItem] with its owning [WebDavAccount.id] and
+     * scoped [WebDavItem.bookId].
+     */
+    suspend fun listAllAudiobooksAcrossAccounts(
+        accounts: List<WebDavAccount>,
+        maxDepth: Int = DEFAULT_MAX_SCAN_DEPTH,
+        maxDirectories: Int = DEFAULT_MAX_SCAN_DIRECTORIES
+    ): Result<MultiAccountScanResult> = withContext(Dispatchers.IO) {
+        val active = accounts.filter { it.enabled && it.hasCredentials }
+        if (active.isEmpty()) {
+            return@withContext Result.failure(
+                WebDavException.InvalidConfig("Add at least one enabled WebDAV account in Settings first.")
+            )
+        }
+
+        val combined = LinkedHashMap<String, WebDavItem>()
+        val errors = LinkedHashMap<String, String>()
+        var firstFailure: Throwable? = null
+        var succeededCount = 0
+
+        for (account in active) {
+            val scan = listAllAudiobooks(
+                settings = account.toWebDavSettings(),
+                maxDepth = maxDepth,
+                maxDirectories = maxDirectories
+            )
+            scan.fold(
+                onSuccess = { items ->
+                    succeededCount++
+                    for (item in items) {
+                        val scopedId = BookIdentity.buildBookId(account.id, item.url)
+                        combined[scopedId] = item.copy(
+                            accountId = account.id,
+                            bookId = scopedId
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    if (firstFailure == null) firstFailure = err
+                    errors[account.name] = err.message ?: "Couldn't refresh account."
+                    CoreLogger.w(TAG, "Account '${account.name}' scan failed: ${err.message}")
+                }
+            )
+        }
+
+        if (succeededCount == 0) {
+            return@withContext Result.failure(
+                firstFailure ?: WebDavException.InvalidConfig("Couldn't refresh any WebDAV account.")
+            )
+        }
+
+        val sorted = combined.values.sortedWith(
+            compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+        )
+        Result.success(MultiAccountScanResult(books = sorted, accountErrors = errors))
     }
 
     private fun shouldSkipDirectoryName(name: String): Boolean {

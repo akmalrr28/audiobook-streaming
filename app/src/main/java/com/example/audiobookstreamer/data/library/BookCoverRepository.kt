@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
+import com.example.audiobookstreamer.data.model.BookIdentity
 import com.example.audiobookstreamer.data.model.SupportedAudioFormats
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.webdav.WebDavNetworkPool
@@ -152,15 +153,16 @@ class BookCoverRepository(
         loadCachedPaths(bookIds)
 
         val pending = bookIds.distinct().filter { id ->
+            val remoteUrl = BookIdentity.extractRemoteUrl(id)
             id.isNotBlank() &&
-                SupportedAudioFormats.isMp4Container(id) &&
+                SupportedAudioFormats.isMp4Container(remoteUrl) &&
                 !hasCachedCover(id) &&
                 synchronized(missingCoverBooks) { id !in missingCoverBooks }
         }
         if (pending.isEmpty()) return@withContext
 
         val okHttpClient = WebDavNetworkPool.baseClient.newBuilder()
-            .addInterceptor(BasicAuthInterceptor { settings })
+            .addInterceptor(BasicAuthInterceptor(settingsProvider = { settings }))
             .build()
 
         for (bookId in pending) {
@@ -177,8 +179,10 @@ class BookCoverRepository(
 
     private fun fetchSingleCoverLocked(bookId: String, okHttpClient: OkHttpClient) {
         val targetFile = coverFileFor(bookId)
+        val remoteUrl = BookIdentity.extractRemoteUrl(bookId)
+        val accountId = BookIdentity.extractAccountId(bookId)
         try {
-            val rawReader = OkHttpByteRangeReader(okHttpClient, bookId)
+            val rawReader = OkHttpByteRangeReader(okHttpClient, remoteUrl, accountId)
             val pagedReader = PagedByteRangeReader(rawReader)
             val header = LazyMp4HeaderParser.parse(pagedReader)
             val imageBytes = LazyMp4CoverLoader.loadCoverBytes(header, pagedReader)
@@ -270,7 +274,8 @@ class BookCoverRepository(
      */
     private class OkHttpByteRangeReader(
         private val client: OkHttpClient,
-        private val url: String
+        private val url: String,
+        private val accountId: String
     ) : ByteRangeReader {
 
         @Volatile
@@ -292,6 +297,7 @@ class BookCoverRepository(
             val endInclusive = offset + effectiveLen.toLong() - 1L
             val request = Request.Builder()
                 .url(url)
+                .header(BasicAuthInterceptor.HEADER_ACCOUNT_ID, accountId)
                 .header("Range", "bytes=$offset-$endInclusive")
                 .header("Accept-Encoding", "identity")
                 .build()

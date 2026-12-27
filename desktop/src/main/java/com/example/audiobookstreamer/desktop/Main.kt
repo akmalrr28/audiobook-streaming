@@ -25,8 +25,10 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.rememberWindowState
 import com.example.audiobookstreamer.core.CoreLogger
+import com.example.audiobookstreamer.data.model.BookIdentity
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.model.WebDavSettings
+import com.example.audiobookstreamer.data.storage.BookProgress
 import com.example.audiobookstreamer.data.sync.SyncState
 import com.example.audiobookstreamer.desktop.data.SavedWindowState
 import com.example.audiobookstreamer.desktop.os.WindowsMediaKeyBridge
@@ -135,22 +137,31 @@ fun main() {
     var isTestingConnection by remember { mutableStateOf(false) }
     var testConnectionMessage by remember { mutableStateOf<String?>(null) }
     var testConnectionSucceeded by remember { mutableStateOf<Boolean?>(null) }
+    var chapterCountByBookId by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(settings) {
-        container.latestSettings = settings
         container.diskCache.reconfigureLimit(settings.maxCacheSizeMb)
     }
 
     fun refreshLibraryAndSync() {
-        if (!container.latestSettings.hasCredentials || isLibraryLoading) return
+        val enabledAccounts = container.latestSettings.enabledAccounts
+        if (enabledAccounts.isEmpty()) {
+            scope.launch { container.libraryBookStore.clearCachedBooks() }
+            libraryErrorMessage = null
+            return
+        }
+        if (isLibraryLoading) return
         scope.launch {
             isLibraryLoading = true
             libraryErrorMessage = null
-            val result = container.webDavClient.listAllAudiobooks(container.latestSettings)
-            result.onSuccess { books ->
-                container.libraryBookStore.replaceCachedBooks(books)
-                container.coverRepository.prefetchMissingCovers(books)
+            val result = container.webDavClient.listAllAudiobooksAcrossAccounts(enabledAccounts)
+            result.onSuccess { scan ->
+                container.libraryBookStore.replaceCachedBooks(scan.books)
+                container.coverRepository.prefetchMissingCovers(scan.books)
+                if (scan.accountErrors.isNotEmpty()) {
+                    libraryErrorMessage = "Couldn't refresh: ${scan.accountErrors.keys.joinToString(", ")}"
+                }
                 if (container.latestSettings.progressSyncEnabled) {
                     container.syncProgressWithWebDav(pushIfDirty = true)
                 }
@@ -162,13 +173,18 @@ fun main() {
         }
     }
 
-    // Seed covers & run initial sync on startup
-    LaunchedEffect(settings.hasCredentials) {
+    // Seed covers & run initial sync on startup or whenever enabled accounts change
+    val accountsSignature = remember(settings.effectiveAccounts) {
+        settings.effectiveAccounts.map { listOf(it.id, it.baseUrl, it.username, it.password, it.enabled) }
+    }
+    LaunchedEffect(accountsSignature) {
         if (allBooks.isNotEmpty()) {
             container.coverRepository.seedFromDisk(allBooks)
         }
         if (settings.hasCredentials) {
             refreshLibraryAndSync()
+        } else {
+            container.libraryBookStore.clearCachedBooks()
         }
     }
 
@@ -303,6 +319,7 @@ fun main() {
                 lastPlayedBook = lastPlayedBook,
                 progressByBookId = progressByBookId,
                 coverPathsByBookId = coverPaths,
+                chapterCountByBookId = chapterCountByBookId,
                 playerState = playerState,
                 volumePercent = volumePercent,
                 isMuted = isMuted,
@@ -329,13 +346,15 @@ fun main() {
                     chaptersPanelOpen = true
                 },
                 onResumeLastPlayed = { progress ->
-                    val matched = allBooks.firstOrNull { it.url == progress.bookId }
+                    val matched = allBooks.firstOrNull { it.bookId == progress.bookId }
                         ?: WebDavItem(
                             name = progress.title,
-                            url = progress.bookId,
+                            url = BookIdentity.extractRemoteUrl(progress.bookId),
                             relativePath = progress.relativePath,
                             isDirectory = false,
-                            sizeBytes = null
+                            sizeBytes = null,
+                            accountId = BookIdentity.extractAccountId(progress.bookId),
+                            bookId = progress.bookId
                         )
                     container.playbackController.openBook(matched, playWhenReady = true)
                     chaptersPanelOpen = true
@@ -353,10 +372,41 @@ fun main() {
                 onAddBookToCollection = { bookId, colId ->
                     scope.launch { container.collectionStore.addBooksToCollection(colId, listOf(bookId)) }
                 },
+                onRemoveBookFromCollection = { bookId, colId ->
+                    scope.launch { container.collectionStore.removeBookFromCollection(colId, bookId) }
+                },
+                onMarkBookAsFinished = { book ->
+                    scope.launch {
+                        val existing = container.progressStore.getProgress(book.bookId)
+                        val chapters = container.chapterStore.getChapters(book.bookId)
+                        val chaptersEndMs = chapters.maxOfOrNull { it.endMs } ?: 0L
+                        val resolvedDur = maxOf(existing?.durationMs ?: 0L, chaptersEndMs).coerceAtLeast(1_000L)
+                        container.progressStore.upsert(
+                            BookProgress(
+                                bookId = book.bookId,
+                                title = existing?.title?.takeIf { it.isNotBlank() } ?: book.name,
+                                relativePath = existing?.relativePath?.takeIf { it.isNotBlank() } ?: book.relativePath,
+                                positionMs = resolvedDur,
+                                durationMs = resolvedDur,
+                                lastPlayedAt = System.currentTimeMillis(),
+                                playbackSpeed = existing?.playbackSpeed ?: 1.0f
+                            )
+                        )
+                        container.syncProgressWithWebDav(pushIfDirty = true)
+                    }
+                },
                 onResetBookProgress = { bookId ->
                     scope.launch {
                         container.progressStore.resetProgress(bookId)
                         container.syncProgressWithWebDav(pushIfDirty = true)
+                    }
+                },
+                onLoadBookProperties = { bookId ->
+                    if (bookId !in chapterCountByBookId) {
+                        scope.launch {
+                            val count = container.chapterStore.getChapters(bookId).size
+                            chapterCountByBookId = chapterCountByBookId + (bookId to count)
+                        }
                     }
                 },
                 onTogglePlayPause = { container.playbackController.togglePlayPause() },
@@ -369,10 +419,24 @@ fun main() {
                 onVolumeChange = { vol -> container.playbackController.setVolume(vol) },
                 onToggleMute = { container.playbackController.toggleMute() },
                 onToggleChaptersPanel = { chaptersPanelOpen = !chaptersPanelOpen },
-                onSaveWebDav = { url, user, pass ->
+                onUpsertAccount = { account ->
                     scope.launch {
-                        container.settingsRepository.saveWebDavSettings(url, user, pass)
-                        refreshLibraryAndSync()
+                        container.settingsRepository.upsertAccount(account)
+                    }
+                },
+                onDeleteAccount = { accountId ->
+                    scope.launch {
+                        container.settingsRepository.deleteAccount(accountId)
+                    }
+                },
+                onSetPrimaryAccount = { accountId ->
+                    scope.launch {
+                        container.settingsRepository.setPrimaryAccount(accountId)
+                    }
+                },
+                onSetAccountEnabled = { accountId, enabled ->
+                    scope.launch {
+                        container.settingsRepository.setAccountEnabled(accountId, enabled)
                     }
                 },
                 onTestConnection = { url, user, pass ->
@@ -391,6 +455,10 @@ fun main() {
                         }
                         isTestingConnection = false
                     }
+                },
+                onClearTestConnectionState = {
+                    testConnectionMessage = null
+                    testConnectionSucceeded = null
                 },
                 onMaxCacheMbChange = { mb ->
                     scope.launch {

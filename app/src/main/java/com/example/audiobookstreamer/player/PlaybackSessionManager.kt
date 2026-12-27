@@ -15,6 +15,8 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.audiobookstreamer.data.library.BookCoverRepository
 import com.example.audiobookstreamer.data.model.BookChapter
+import com.example.audiobookstreamer.data.model.BookIdentity
+import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
 import com.example.audiobookstreamer.data.progress.ChapterCacheRepository
@@ -65,6 +67,8 @@ class PlaybackSessionManager(
     private var reconnectJob: Job? = null
 
     private var activeBookId: String? = null
+    @Volatile
+    private var activeAccountId: String = WebDavAccount.PRIMARY_ID
     private var activeRelativePath: String = ""
     private var activePlaybackSpeed: Float = PlaybackSpeedConfig.DEFAULT_SPEED
     private var hasReachedReadyForCurrentBook: Boolean = false
@@ -131,7 +135,8 @@ class PlaybackSessionManager(
                     repo.extractFromParsedHeaderSync(bookId, header, reader)
                 }
             }
-        }
+        },
+        activeAccountIdProvider = { activeAccountId }
     )
 
     val sessionPlayer: ChapterAwarePlayer = ChapterAwarePlayer(
@@ -352,7 +357,11 @@ class PlaybackSessionManager(
                 return@launch
             }
 
-            val resolvedUrl = WebDavUrlResolver.resolveFileUrl(settings.baseUrl, filePath).getOrElse { err ->
+            val parsedAccountId = BookIdentity.extractAccountId(filePath)
+            val rawUrlOrPath = BookIdentity.extractRemoteUrl(filePath)
+            val targetAccount = settings.findAccount(parsedAccountId) ?: settings.primaryAccount
+            val targetBaseUrl = targetAccount?.baseUrl ?: settings.baseUrl
+            val resolvedUrl = WebDavUrlResolver.resolveFileUrl(targetBaseUrl, rawUrlOrPath).getOrElse { err ->
                 stateStore.update {
                     it.copy(
                         status = PlaybackStatus.ERROR,
@@ -374,16 +383,19 @@ class PlaybackSessionManager(
 
             mediaCacheManager.reconfigureIfIdle(settings.maxCacheSizeMb, isPlayerActive = false)
 
-            val bookId = resolvedUrl.toString()
+            val resolvedUrlStr = resolvedUrl.toString()
+            val resolvedAccountId = targetAccount?.id ?: parsedAccountId
+            val bookId = BookIdentity.buildBookId(resolvedAccountId, resolvedUrlStr)
             val displayTitle = displayNameOverride?.takeIf { it.isNotBlank() }
                 ?: resolvedUrl.pathSegments.lastOrNull { it.isNotEmpty() }
                 ?: filePath
             val resolvedRelativePath = relativePathOverride?.takeIf { it.isNotBlank() }
-                ?: settings.baseUrl.trim().toHttpUrlOrNull()?.let { base ->
+                ?: targetBaseUrl.trim().toHttpUrlOrNull()?.let { base ->
                     WebDavUrlResolver.computeRelativePath(base, resolvedUrl)
                 }.orEmpty()
 
             activeBookId = bookId
+            activeAccountId = resolvedAccountId
             activeRelativePath = resolvedRelativePath
             hasReachedReadyForCurrentBook = false
             lastNotifiedChapterIndex = null
@@ -456,7 +468,8 @@ class PlaybackSessionManager(
 
             val mediaItem = MediaItem.Builder()
                 .setMediaId(bookId)
-                .setUri(bookId)
+                .setUri(resolvedUrlStr)
+                .setCustomCacheKey(bookId)
                 .setMediaMetadata(metadataBuilder.build())
                 .build()
 

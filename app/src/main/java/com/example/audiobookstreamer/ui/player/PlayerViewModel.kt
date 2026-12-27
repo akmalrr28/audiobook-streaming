@@ -78,7 +78,7 @@ class PlayerViewModel(
     fun openBook(item: WebDavItem) {
         val displayPath = item.relativePath.ifBlank { item.url }
         lastLoadRequest = LastLoadRequest(
-            filePath = item.url,
+            filePath = item.bookId,
             displayName = item.name,
             relativePath = displayPath
         )
@@ -89,7 +89,7 @@ class PlayerViewModel(
             controller.sendCustomCommand(
                 PlaybackCommands.COMMAND_LOAD_BOOK,
                 PlaybackCommands.buildLoadBookArgs(
-                    filePath = item.url,
+                    filePath = item.bookId,
                     displayName = item.name,
                     relativePath = displayPath
                 )

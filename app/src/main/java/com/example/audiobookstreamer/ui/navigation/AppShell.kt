@@ -332,6 +332,18 @@ fun AppShell(
                                     onExitSelectionMode = libraryViewModel::exitSelectionMode,
                                     onRenameCollection = libraryViewModel::renameCollection,
                                     onDeleteCollection = libraryViewModel::deleteCollection,
+                                    onAddBookToCollection = { bookId ->
+                                        libraryViewModel.startAddSelectionWithBook(bookId)
+                                        if (libraryState.collections.isNotEmpty()) {
+                                            showAddToCollectionSheet = true
+                                        } else {
+                                            showCreateCollectionDialog = true
+                                        }
+                                    },
+                                    onRemoveBookFromCollection = libraryViewModel::removeBookFromCollection,
+                                    onResetBookProgress = libraryViewModel::resetBookProgress,
+                                    onMarkBookAsFinished = libraryViewModel::markBookAsFinished,
+                                    onLoadBookProperties = libraryViewModel::loadChapterCountForProperties,
                                     onRefresh = libraryViewModel::refresh,
                                     onOpenSettings = {
                                         activeTab = AppTab.SETTINGS
@@ -345,9 +357,16 @@ fun AppShell(
                                     formState = settingsForm,
                                     activeSection = activeSettingsSection,
                                     onSelectSection = { activeSettingsSection = it },
+                                    onAccountNameChange = settingsViewModel::onAccountNameChange,
                                     onBaseUrlChange = settingsViewModel::onBaseUrlChange,
                                     onUsernameChange = settingsViewModel::onUsernameChange,
                                     onPasswordChange = settingsViewModel::onPasswordChange,
+                                    onOpenAddAccount = settingsViewModel::openAddAccountDialog,
+                                    onOpenEditAccount = settingsViewModel::openEditAccountDialog,
+                                    onDismissAccountDialog = settingsViewModel::dismissAccountDialog,
+                                    onSetAccountEnabled = settingsViewModel::setAccountEnabled,
+                                    onSetPrimaryAccount = settingsViewModel::setPrimaryAccount,
+                                    onDeleteAccount = settingsViewModel::deleteAccount,
                                     onTestConnectionClick = settingsViewModel::testConnection,
                                     onSaveClick = settingsViewModel::saveSettings,
                                     onMaxCacheSizeChange = settingsViewModel::onMaxCacheSizeChange,

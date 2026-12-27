@@ -75,7 +75,8 @@ class LazyM4bMediaSource(
         chapterLoadTriggered = false
         needsBackgroundChapterLoad = false
 
-        val rawReader = DataSourceByteRangeReader(dataSourceFactory, uri)
+        val cacheKey = bookId.takeIf { it != uri.toString() }
+        val rawReader = DataSourceByteRangeReader(dataSourceFactory, uri, cacheKey = cacheKey)
         val reader = PagedByteRangeReader(rawReader)
         pagedReader = reader
 
@@ -135,7 +136,8 @@ class LazyM4bMediaSource(
             loadErrorHandlingPolicy = loadErrorHandlingPolicy,
             allocator = allocator,
             onFirstAudioFrameQueued = ::triggerBackgroundChapterLoadIfNeeded,
-            cancellableCallFactory = cancellableCallFactory
+            cancellableCallFactory = cancellableCallFactory,
+            cacheKey = bookId.takeIf { it != uri.toString() }
         )
     }
 

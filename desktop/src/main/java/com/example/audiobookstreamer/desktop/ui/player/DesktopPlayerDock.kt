@@ -3,9 +3,13 @@ package com.example.audiobookstreamer.desktop.ui.player
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -24,7 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +45,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.desktop.ui.common.DesktopBookCoverArtwork
 import com.example.audiobookstreamer.desktop.ui.common.DesktopIcons
+import com.example.audiobookstreamer.desktop.ui.common.DesktopThinSlider
+import com.example.audiobookstreamer.desktop.ui.common.handPointer
 import com.example.audiobookstreamer.desktop.ui.theme.tabular
 import com.example.audiobookstreamer.player.PlaybackSpeedConfig
 import com.example.audiobookstreamer.player.PlaybackStatus
@@ -126,7 +131,8 @@ fun DesktopPlayerDock(
                         coverPath = playerState.activeCoverPath,
                         contentDescription = playerState.activeBookTitle.ifEmpty { "No book selected" },
                         size = 54.dp,
-                        cornerRadius = 8.dp
+                        cornerRadius = 8.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                     )
                     Column(
                         modifier = Modifier.weight(1f),
@@ -176,19 +182,20 @@ fun DesktopPlayerDock(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         IconButton(
                             onClick = onPreviousChapter,
                             enabled = hasBook && playerState.hasPreviousChapter,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(34.dp).handPointer(hasBook && playerState.hasPreviousChapter)
                         ) {
                             Icon(DesktopIcons.SkipPrevious, contentDescription = "Previous chapter", modifier = Modifier.size(19.dp))
                         }
                         TextButton(
                             onClick = onSkipBack,
                             enabled = hasBook,
-                            modifier = Modifier.height(34.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.height(32.dp).handPointer(hasBook)
                         ) {
                             Text("-${skipBackSeconds}s", style = MaterialTheme.typography.labelMedium.tabular())
                         }
@@ -200,25 +207,27 @@ fun DesktopPlayerDock(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(40.dp).handPointer(hasBook)
                         ) {
+                            val showPause = hasBook && playerState.isPlaying
                             Icon(
-                                imageVector = if (playerState.isPlaying) DesktopIcons.Pause else DesktopIcons.Play,
-                                contentDescription = if (playerState.isPlaying) "Pause" else "Play",
-                                modifier = Modifier.size(22.dp)
+                                imageVector = if (showPause) DesktopIcons.Pause else DesktopIcons.Play,
+                                contentDescription = if (showPause) "Pause" else "Play",
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                         TextButton(
                             onClick = onSkipForward,
                             enabled = hasBook,
-                            modifier = Modifier.height(34.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.height(32.dp).handPointer(hasBook)
                         ) {
                             Text("+${skipForwardSeconds}s", style = MaterialTheme.typography.labelMedium.tabular())
                         }
                         IconButton(
                             onClick = onNextChapter,
                             enabled = hasBook && playerState.hasNextChapter,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(34.dp).handPointer(hasBook && playerState.hasNextChapter)
                         ) {
                             Icon(DesktopIcons.SkipNext, contentDescription = "Next chapter", modifier = Modifier.size(19.dp))
                         }
@@ -265,23 +274,43 @@ fun DesktopPlayerDock(
                 Row(
                     modifier = Modifier.weight(0.26f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
                 ) {
+                    val speedInteraction = remember { MutableInteractionSource() }
+                    val speedHovered by speedInteraction.collectIsHoveredAsState()
                     Box {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            color = if (speedHovered && hasBook) {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (hasBook) 0.65f else 0.35f)
+                            ),
                             modifier = Modifier
+                                .height(32.dp)
                                 .clip(RoundedCornerShape(8.dp))
+                                .hoverable(speedInteraction)
+                                .handPointer(hasBook)
                                 .clickable(enabled = hasBook) { speedMenuExpanded = true }
                         ) {
-                            Text(
-                                text = PlaybackSpeedConfig.formatSpeed(playerState.playbackSpeed),
-                                style = MaterialTheme.typography.labelMedium.tabular().copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            ) {
+                                Text(
+                                    text = PlaybackSpeedConfig.formatSpeed(playerState.playbackSpeed),
+                                    style = MaterialTheme.typography.labelMedium.tabular().copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (hasBook) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                    }
+                                )
+                            }
                         }
 
                         DropdownMenu(
@@ -357,41 +386,55 @@ fun DesktopPlayerDock(
                         }
                     }
 
-                    Spacer(Modifier.width(8.dp))
-
-                    IconButton(onClick = onToggleMute, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            imageVector = if (isMuted || volumePercent == 0) DesktopIcons.VolumeOff else DesktopIcons.VolumeUp,
-                            contentDescription = if (isMuted) "Unmute" else "Mute",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = onToggleMute,
+                            modifier = Modifier.size(32.dp).handPointer()
+                        ) {
+                            Icon(
+                                imageVector = if (isMuted || volumePercent == 0) DesktopIcons.VolumeOff else DesktopIcons.VolumeUp,
+                                contentDescription = if (isMuted) "Unmute" else "Mute",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        DesktopThinSlider(
+                            value = if (isMuted) 0f else volumePercent / 100f,
+                            onValueChange = { onVolumeChange((it * 100f).toInt()) },
+                            modifier = Modifier.width(92.dp).height(24.dp)
                         )
                     }
-                    Slider(
-                        value = if (isMuted) 0f else volumePercent / 100f,
-                        onValueChange = { onVolumeChange((it * 100f).toInt()) },
-                        modifier = Modifier.width(86.dp)
-                    )
 
-                    Spacer(Modifier.width(4.dp))
-
+                    val chaptersInteraction = remember { MutableInteractionSource() }
+                    val chaptersHovered by chaptersInteraction.collectIsHoveredAsState()
                     IconButton(
                         onClick = onToggleChaptersPanel,
                         enabled = hasBook,
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(32.dp)
                             .clip(RoundedCornerShape(8.dp))
+                            .hoverable(chaptersInteraction)
+                            .handPointer(hasBook)
                             .background(
-                                if (chaptersPanelOpen && hasBook) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                                else MaterialTheme.colorScheme.surfaceContainerLow
+                                when {
+                                    chaptersPanelOpen && hasBook -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                    chaptersHovered && hasBook -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                    else -> MaterialTheme.colorScheme.surfaceContainerLow
+                                }
                             )
                     ) {
                         Icon(
                             imageVector = DesktopIcons.Chapters,
                             contentDescription = "Chapters",
-                            tint = if (chaptersPanelOpen && hasBook) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
+                            tint = when {
+                                chaptersPanelOpen && hasBook -> MaterialTheme.colorScheme.primary
+                                hasBook -> MaterialTheme.colorScheme.onSurfaceVariant
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            },
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

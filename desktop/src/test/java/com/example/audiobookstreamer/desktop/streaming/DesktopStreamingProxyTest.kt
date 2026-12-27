@@ -201,4 +201,85 @@ class DesktopStreamingProxyTest {
             originThread.join(1_000L)
         }
     }
+
+    @Test
+    fun `mid-stream TCP drop during coalesced range resumes bit-exactly with zero duplicated bytes`() {
+        val blockSize = 32 * 1024
+        val payload = ByteArray(blockSize * 4) { i -> ((i * 29 + 11) and 0xFF).toByte() }
+        val attemptCount = AtomicInteger(0)
+        val running = AtomicBoolean(true)
+
+        val originServer = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+        val originPort = originServer.localPort
+        val originThread = Thread {
+            while (running.get() && !originServer.isClosed) {
+                val socket = runCatching { originServer.accept() }.getOrNull() ?: break
+                socket.use { conn ->
+                    val reader = BufferedReader(InputStreamReader(conn.getInputStream()))
+                    reader.readLine() ?: return@use
+                    var rangeHeader: String? = null
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        if (line.startsWith("Range:", ignoreCase = true)) {
+                            rangeHeader = line.substringAfter(':').trim()
+                        }
+                    }
+                    val parts = rangeHeader!!.removePrefix("bytes=").split('-')
+                    val start = parts[0].toInt()
+                    val end = parts[1].toInt().coerceAtMost(payload.lastIndex)
+                    val fullSlice = payload.copyOfRange(start, end + 1)
+                    val out = conn.getOutputStream()
+                    out.write(
+                        (
+                            "HTTP/1.1 206 Partial Content\r\n" +
+                                "Content-Range: bytes $start-$end/${payload.size}\r\n" +
+                                "Content-Length: ${fullSlice.size}\r\n" +
+                                "Connection: close\r\n\r\n"
+                            ).toByteArray()
+                    )
+                    // First attempt drops the TCP connection halfway through block 1 (~44 KB sent out of 128 KB)!
+                    if (attemptCount.incrementAndGet() == 1) {
+                        out.write(fullSlice, 0, blockSize + 12 * 1024)
+                        out.flush()
+                    } else {
+                        out.write(fullSlice)
+                        out.flush()
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        try {
+            val cacheDir = File(tempFolder.root, "retry_exact_cache")
+            val remoteUrl = "http://127.0.0.1:$originPort/DropBook.m4b"
+            val diskCache = DesktopDiskRangeCache(
+                cacheDir = cacheDir,
+                settingsProvider = { WebDavSettings("http://127.0.0.1:$originPort/", "u", "p") },
+                blockSizeBytes = blockSize,
+                maxCoalescedFetchBytes = blockSize * 4
+            )
+            val received = java.io.ByteArrayOutputStream()
+            diskCache.streamRange(
+                url = remoteUrl,
+                startOffset = 0L,
+                endOffsetInclusive = payload.lastIndex.toLong()
+            ) { bytes, len ->
+                received.write(bytes, 0, len)
+            }
+
+            assertTrue("Expected at least 2 origin attempts due to mid-stream drop", attemptCount.get() >= 2)
+            assertEquals("Streamed byte count must match payload exactly (no duplicates or gaps)", payload.size, received.size())
+            assertArrayEquals(payload, received.toByteArray())
+
+            // Re-reading from disk cache must also be bit-exact with 0 new origin requests
+            val hitsAfter = attemptCount.get()
+            assertArrayEquals(payload, diskCache.readRange(remoteUrl, 0L, payload.size))
+            assertEquals(hitsAfter, attemptCount.get())
+        } finally {
+            running.set(false)
+            runCatching { originServer.close() }
+            originThread.join(1_000L)
+        }
+    }
 }

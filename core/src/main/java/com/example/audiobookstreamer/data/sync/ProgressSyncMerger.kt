@@ -1,5 +1,6 @@
 package com.example.audiobookstreamer.data.sync
 
+import com.example.audiobookstreamer.data.model.BookIdentity
 import com.example.audiobookstreamer.data.storage.BookProgress
 import com.example.audiobookstreamer.player.PlaybackSpeedConfig
 
@@ -25,19 +26,20 @@ object ProgressSyncMerger {
         remoteSnapshot: ProgressSyncSnapshot,
         deviceName: String
     ): MergeResult {
-        val localByRelPath = LinkedHashMap<String, BookProgress>()
+        val localBySyncKey = LinkedHashMap<String, BookProgress>()
         for (item in localProgress) {
-            val key = ProgressSyncSnapshot.normalizeRelativePath(item.relativePath)
+            val accountId = BookIdentity.extractAccountId(item.bookId)
+            val key = BookIdentity.buildSyncKey(accountId, item.relativePath)
             if (key.isEmpty()) continue
-            val existing = localByRelPath[key]
+            val existing = localBySyncKey[key]
             if (existing == null || item.lastPlayedAt >= existing.lastPlayedAt) {
-                localByRelPath[key] = item
+                localBySyncKey[key] = item
             }
         }
 
         val allKeys = LinkedHashSet<String>().apply {
             addAll(remoteSnapshot.books.keys)
-            addAll(localByRelPath.keys)
+            addAll(localBySyncKey.keys)
         }
 
         val mergedRemote = LinkedHashMap<String, SyncBookEntry>()
@@ -45,12 +47,12 @@ object ProgressSyncMerger {
         var needsPush = false
 
         for (key in allKeys) {
-            val local = localByRelPath[key]
+            val local = localBySyncKey[key]
             val remote = remoteSnapshot.books[key]
 
             when {
                 local != null && remote == null -> {
-                    val entry = local.toSyncEntry(key, deviceName)
+                    val entry = local.toSyncEntry(deviceName)
                     mergedRemote[key] = entry
                     needsPush = true
                 }
@@ -71,7 +73,7 @@ object ProgressSyncMerger {
                         }
                         deltaMs < -TIMESTAMP_TIE_TOLERANCE_MS -> {
                             // Local is strictly newer -> push to remote.
-                            val winner = local.toSyncEntry(key, deviceName).copy(durationMs = bestDuration)
+                            val winner = local.toSyncEntry(deviceName).copy(durationMs = bestDuration)
                             mergedRemote[key] = winner
                             needsPush = true
                         }
@@ -82,7 +84,7 @@ object ProgressSyncMerger {
                                 mergedRemote[key] = winner
                                 updatesForLocal.add(winner)
                             } else {
-                                val winner = local.toSyncEntry(key, deviceName).copy(durationMs = bestDuration)
+                                val winner = local.toSyncEntry(deviceName).copy(durationMs = bestDuration)
                                 mergedRemote[key] = winner
                                 if (winner.positionMs != remote.positionMs ||
                                     winner.playbackSpeed != remote.playbackSpeed ||
@@ -104,7 +106,9 @@ object ProgressSyncMerger {
         )
     }
 
-    private fun BookProgress.toSyncEntry(normalizedRelPath: String, deviceName: String): SyncBookEntry {
+    private fun BookProgress.toSyncEntry(deviceName: String): SyncBookEntry {
+        val accountId = BookIdentity.extractAccountId(bookId)
+        val normalizedRelPath = ProgressSyncSnapshot.normalizeRelativePath(relativePath)
         return SyncBookEntry(
             relativePath = normalizedRelPath,
             title = title,
@@ -112,7 +116,8 @@ object ProgressSyncMerger {
             durationMs = durationMs.coerceAtLeast(0L),
             playbackSpeed = PlaybackSpeedConfig.clampAndSnap(playbackSpeed),
             updatedAtMs = lastPlayedAt.coerceAtLeast(0L),
-            deviceName = deviceName
+            deviceName = deviceName,
+            accountId = accountId
         )
     }
 }

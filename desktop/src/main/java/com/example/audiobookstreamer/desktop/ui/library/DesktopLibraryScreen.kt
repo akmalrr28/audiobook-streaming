@@ -1,14 +1,19 @@
 package com.example.audiobookstreamer.desktop.ui.library
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,7 +23,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,20 +52,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.audiobookstreamer.data.library.BookCollection
+import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.storage.BookProgress
 import com.example.audiobookstreamer.desktop.ui.common.DesktopBookCoverArtwork
 import com.example.audiobookstreamer.desktop.ui.common.DesktopIcons
+import com.example.audiobookstreamer.desktop.ui.common.desktopScrollbarStyle
+import com.example.audiobookstreamer.desktop.ui.common.handPointer
 import com.example.audiobookstreamer.desktop.ui.theme.DesktopEditorialSerifFontFamily
 import com.example.audiobookstreamer.desktop.ui.theme.LocalDesktopIsDarkTheme
 import com.example.audiobookstreamer.desktop.ui.theme.desktopEditorialBookTitleStyle
 import com.example.audiobookstreamer.desktop.ui.theme.tabular
+import com.example.audiobookstreamer.player.PlaybackSpeedConfig
 import com.example.audiobookstreamer.ui.common.BookTitleFormatter
 import com.example.audiobookstreamer.ui.common.FileSizeFormatter
 import com.example.audiobookstreamer.ui.common.TimeFormatter
@@ -70,6 +85,7 @@ import com.example.audiobookstreamer.ui.common.TimeFormatter
 fun DesktopLibraryScreen(
     allBooks: List<WebDavItem>,
     visibleBooks: List<WebDavItem>,
+    accountsById: Map<String, WebDavAccount>,
     collections: List<BookCollection>,
     activeCollection: BookCollection?,
     searchQuery: String,
@@ -77,6 +93,7 @@ fun DesktopLibraryScreen(
     lastPlayedBook: BookProgress?,
     progressByBookId: Map<String, BookProgress>,
     coverPathsByBookId: Map<String, String>,
+    chapterCountByBookId: Map<String, Int>,
     activePlayingBookId: String,
     hasCredentials: Boolean,
     isLoading: Boolean,
@@ -87,13 +104,19 @@ fun DesktopLibraryScreen(
     onOpenBook: (WebDavItem) -> Unit,
     onResumeLastPlayed: (BookProgress) -> Unit,
     onAddBookToCollection: (bookId: String, collectionId: Long) -> Unit,
+    onRemoveBookFromCollection: (bookId: String, collectionId: Long) -> Unit,
     onCreateCollectionWithBook: (name: String, bookId: String) -> Unit,
+    onMarkBookAsFinished: (WebDavItem) -> Unit,
     onResetBookProgress: (bookId: String) -> Unit,
+    onLoadBookProperties: (bookId: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalDesktopIsDarkTheme.current
+    var addToCollectionDialogForBook by remember { mutableStateOf<WebDavItem?>(null) }
     var newCollectionDialogForBook by remember { mutableStateOf<WebDavItem?>(null) }
     var newCollectionName by remember { mutableStateOf("") }
+    var propertiesDialogForBook by remember { mutableStateOf<WebDavItem?>(null) }
+    var resetProgressDialogForBook by remember { mutableStateOf<WebDavItem?>(null) }
 
     val filteredBooks = remember(visibleBooks, searchQuery) {
         val q = searchQuery.trim()
@@ -104,172 +127,259 @@ fun DesktopLibraryScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 28.dp, vertical = 20.dp)
+    val listState = rememberLazyListState()
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Header Row: Editorial title + Search + Refresh
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .widthIn(max = 1040.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 32.dp, vertical = 22.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = activeCollection?.name ?: "Library",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "${filteredBooks.size} audiobook${if (filteredBooks.size == 1) "" else "s"}",
-                    style = MaterialTheme.typography.bodySmall.tabular(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = { Text("Search books (Ctrl+F)", style = MaterialTheme.typography.bodyMedium) },
-                leadingIcon = { Icon(DesktopIcons.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                trailingIcon = if (searchQuery.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { onSearchQueryChange("") }, modifier = Modifier.size(24.dp)) {
-                            Icon(DesktopIcons.Close, contentDescription = "Clear search", modifier = Modifier.size(16.dp))
-                        }
-                    }
-                } else null,
-                singleLine = true,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .widthIn(min = 240.dp, max = 320.dp)
-                    .focusRequester(searchFocusRequester)
-            )
-
-            OutlinedButton(
-                onClick = onRefresh,
-                enabled = !isLoading && hasCredentials,
-                shape = RoundedCornerShape(10.dp)
+            // Header Row: Editorial title + compact 40dp Search + aligned 40dp Refresh
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(DesktopIcons.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = activeCollection?.name ?: "Library",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${filteredBooks.size} audiobook${if (filteredBooks.size == 1) "" else "s"}",
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Spacer(Modifier.width(8.dp))
-                Text(if (isLoading) "Syncing..." else "Refresh")
-            }
-        }
 
-        Spacer(Modifier.height(18.dp))
+                DesktopSearchField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    focusRequester = searchFocusRequester,
+                    modifier = Modifier.widthIn(min = 220.dp, max = 300.dp)
+                )
 
-        when {
-            !hasCredentials -> {
-                DesktopOnboardingCard(onOpenSettings = onOpenSettings)
-            }
-            errorMessage != null && allBooks.isEmpty() -> {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
+                OutlinedButton(
+                    onClick = onRefresh,
+                    enabled = !isLoading && hasCredentials,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(40.dp)
+                        .handPointer(!isLoading && hasCredentials)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(20.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Couldn't reach WebDAV", style = MaterialTheme.typography.titleMedium)
-                            Text(errorMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = onOpenSettings) { Text("Settings") }
-                            Button(onClick = onRefresh) { Text("Try again") }
-                        }
-                    }
-                }
-            }
-            else -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (errorMessage != null) {
-                        item(key = "inline_error") {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f),
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
-                            ) {
-                                Text(
-                                    text = errorMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    // Editorial Resume Hero Card (only on All Books root view without active search)
-                    if (lastPlayedBook != null && activeCollection == null && searchQuery.isBlank()) {
-                        item(key = "resume_hero") {
-                            DesktopResumeHeroCard(
-                                progress = lastPlayedBook,
-                                coverPath = coverPathsByBookId[lastPlayedBook.bookId],
-                                isDark = isDark,
-                                onResume = { onResumeLastPlayed(lastPlayedBook) }
-                            )
-                            Spacer(Modifier.height(18.dp))
-                        }
-                    }
-
-                    if (filteredBooks.isEmpty()) {
-                        item(key = "empty_state") {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (isLoading) "Scanning your WebDAV folders..."
-                                    else if (searchQuery.isNotBlank()) "No books match \"$searchQuery\"."
-                                    else "No audiobooks found in this view.",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
                     } else {
-                        items(filteredBooks, key = { it.url }) { book ->
-                            val progress = progressByBookId[book.url]
-                            val coverPath = coverPathsByBookId[book.url]
-                            val isActive = book.url == activePlayingBookId
-                            DesktopBookRow(
-                                book = book,
-                                progress = progress,
-                                coverPath = coverPath,
-                                isActive = isActive,
-                                collections = collections,
-                                onPlay = { onOpenBook(book) },
-                                onAddToCollection = { colId -> onAddBookToCollection(book.url, colId) },
-                                onCreateNewCollection = {
-                                    newCollectionName = ""
-                                    newCollectionDialogForBook = book
-                                },
-                                onResetProgress = { onResetBookProgress(book.url) }
-                            )
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                                modifier = Modifier.padding(start = 78.dp)
-                            )
+                        Icon(DesktopIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = if (isLoading) "Syncing..." else "Refresh",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            when {
+                !hasCredentials -> {
+                    DesktopOnboardingCard(onOpenSettings = onOpenSettings)
+                }
+                errorMessage != null && allBooks.isEmpty() -> {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Couldn't reach WebDAV", style = MaterialTheme.typography.titleMedium)
+                                Text(errorMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = onOpenSettings) { Text("Settings") }
+                                Button(onClick = onRefresh) { Text("Try again") }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (errorMessage != null) {
+                            item(key = "inline_error") {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f),
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                                ) {
+                                    Text(
+                                        text = errorMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Editorial Resume Hero Card (only on All Books root view without active search)
+                        if (lastPlayedBook != null && activeCollection == null && searchQuery.isBlank()) {
+                            item(key = "resume_hero") {
+                                DesktopResumeHeroCard(
+                                    progress = lastPlayedBook,
+                                    coverPath = coverPathsByBookId[lastPlayedBook.bookId],
+                                    isDark = isDark,
+                                    onResume = { onResumeLastPlayed(lastPlayedBook) }
+                                )
+                                Spacer(Modifier.height(20.dp))
+                            }
+                        }
+
+                        if (filteredBooks.isEmpty()) {
+                            item(key = "empty_state") {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (isLoading) "Scanning your WebDAV folders..."
+                                        else if (searchQuery.isNotBlank()) "No books match \"$searchQuery\"."
+                                        else "No audiobooks found in this view.",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else {
+                            items(filteredBooks, key = { it.bookId }) { book ->
+                                val progress = progressByBookId[book.bookId]
+                                val coverPath = coverPathsByBookId[book.bookId]
+                                val isActive = book.bookId == activePlayingBookId
+                                DesktopBookRow(
+                                    book = book,
+                                    progress = progress,
+                                    coverPath = coverPath,
+                                    isActive = isActive,
+                                    activeCollectionName = activeCollection?.name,
+                                    onPlay = { onOpenBook(book) },
+                                    onOpenProperties = {
+                                        onLoadBookProperties(book.bookId)
+                                        propertiesDialogForBook = book
+                                    },
+                                    onOpenAddToCollection = {
+                                        if (collections.isNotEmpty()) {
+                                            addToCollectionDialogForBook = book
+                                        } else {
+                                            newCollectionName = ""
+                                            newCollectionDialogForBook = book
+                                        }
+                                    },
+                                    onRemoveFromCollection = activeCollection?.let { col ->
+                                        { onRemoveBookFromCollection(book.bookId, col.id) }
+                                    },
+                                    onMarkAsFinished = { onMarkBookAsFinished(book) },
+                                    onResetProgress = { resetProgressDialogForBook = book }
+                                )
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f),
+                                    modifier = Modifier.padding(start = 80.dp, end = 12.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+
+        if (hasCredentials && filteredBooks.isNotEmpty()) {
+            VerticalScrollbar(
+                adapter = rememberScrollbarAdapter(listState),
+                style = desktopScrollbarStyle(),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(end = 4.dp, top = 86.dp, bottom = 12.dp)
+            )
+        }
+    }
+
+    val addColTarget = addToCollectionDialogForBook
+    if (addColTarget != null) {
+        AlertDialog(
+            onDismissRequest = { addToCollectionDialogForBook = null },
+            title = { Text("Add to collection") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Choose a collection for \"${BookTitleFormatter.format(addColTarget.name)}\":",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    collections.forEach { col ->
+                        val alreadyIn = addColTarget.bookId in col.bookIds
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    onAddBookToCollection(addColTarget.bookId, col.id)
+                                    addToCollectionDialogForBook = null
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(col.name, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    if (alreadyIn) "Added" else "${col.bookIds.size}",
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = if (alreadyIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            addToCollectionDialogForBook = null
+                            newCollectionName = ""
+                            newCollectionDialogForBook = addColTarget
+                        }
+                    ) {
+                        Text("+ New collection...")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { addToCollectionDialogForBook = null }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 
     val targetBook = newCollectionDialogForBook
@@ -296,7 +406,7 @@ fun DesktopLibraryScreen(
                 Button(
                     onClick = {
                         if (newCollectionName.isNotBlank()) {
-                            onCreateCollectionWithBook(newCollectionName.trim(), targetBook.url)
+                            onCreateCollectionWithBook(newCollectionName.trim(), targetBook.bookId)
                             newCollectionDialogForBook = null
                         }
                     },
@@ -312,6 +422,138 @@ fun DesktopLibraryScreen(
             }
         )
     }
+
+    val propBook = propertiesDialogForBook
+    if (propBook != null) {
+        DesktopBookPropertiesDialog(
+            book = propBook,
+            account = accountsById[propBook.accountId],
+            progress = progressByBookId[propBook.bookId],
+            chapterCount = chapterCountByBookId[propBook.bookId],
+            onDismiss = { propertiesDialogForBook = null }
+        )
+    }
+
+    val resetBook = resetProgressDialogForBook
+    if (resetBook != null) {
+        AlertDialog(
+            onDismissRequest = { resetProgressDialogForBook = null },
+            title = { Text("Reset progress?") },
+            text = {
+                Text(
+                    "Start \"${BookTitleFormatter.format(resetBook.name)}\" back from 00:00?",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onResetBookProgress(resetBook.bookId)
+                        resetProgressDialogForBook = null
+                    }
+                ) {
+                    Text("Reset")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { resetProgressDialogForBook = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DesktopSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    focusRequester: FocusRequester,
+    modifier: Modifier = Modifier
+) {
+    var isFocused by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = if (isFocused) 1.5.dp else 1.dp,
+            color = if (isFocused) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            }
+        ),
+        modifier = modifier.height(40.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = DesktopIcons.Search,
+                contentDescription = null,
+                tint = if (isFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = "Search books",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { isFocused = it.isFocused }
+                )
+            }
+            if (value.isNotEmpty()) {
+                IconButton(
+                    onClick = { onValueChange("") },
+                    modifier = Modifier.size(24.dp).handPointer()
+                ) {
+                    Icon(
+                        DesktopIcons.Close,
+                        contentDescription = "Clear search",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            } else if (!isFocused) {
+                Surface(
+                    shape = RoundedCornerShape(5.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                ) {
+                    Text(
+                        text = "Ctrl+F",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -321,11 +563,14 @@ private fun DesktopResumeHeroCard(
     isDark: Boolean,
     onResume: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
     val fraction = if (progress.durationMs > 0L) {
         (progress.positionMs.toFloat() / progress.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
     val pct = (fraction * 100f).toInt()
     val remainingMs = (progress.durationMs - progress.positionMs).coerceAtLeast(0L)
+    val isFinished = progress.durationMs > 0L && (pct >= 100 || remainingMs <= 1000L)
 
     val gradient = Brush.horizontalGradient(
         colors = listOf(
@@ -336,29 +581,36 @@ private fun DesktopResumeHeroCard(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        border = BorderStroke(
+            1.dp,
+            if (isHovered) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
+            .hoverable(interactionSource)
+            .handPointer()
             .clickable(onClick = onResume)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(gradient)
-                .padding(20.dp),
+                .padding(horizontal = 22.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             DesktopBookCoverArtwork(
                 coverPath = coverPath,
                 contentDescription = progress.title,
-                size = 92.dp,
-                cornerRadius = 10.dp
+                size = 88.dp,
+                cornerRadius = 10.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
             )
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Text(
                     text = "CONTINUE LISTENING",
@@ -373,35 +625,46 @@ private fun DesktopResumeHeroCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     LinearProgressIndicator(
                         progress = { fraction },
                         strokeCap = StrokeCap.Round,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {},
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        modifier = Modifier.width(180.dp).height(5.dp)
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .widthIn(min = 96.dp, max = 180.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
                     )
-                    val meta = if (progress.durationMs > 0L) {
-                        "$pct% · ${TimeFormatter.formatMs(remainingMs)} left"
-                    } else {
-                        TimeFormatter.formatMs(progress.positionMs)
+                    val meta = when {
+                        isFinished -> "Finished · ${TimeFormatter.formatMs(progress.durationMs)}"
+                        progress.durationMs > 0L -> "$pct% · ${TimeFormatter.formatMs(remainingMs)} left"
+                        else -> TimeFormatter.formatMs(progress.positionMs)
                     }
                     Text(
                         text = meta,
                         style = MaterialTheme.typography.bodySmall.tabular(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
             Button(
                 onClick = onResume,
                 shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                modifier = Modifier.handPointer()
             ) {
                 Icon(DesktopIcons.Play, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Resume")
+                Text(if (isFinished) "Listen again" else "Resume")
             }
         }
     }
@@ -413,35 +676,49 @@ private fun DesktopBookRow(
     progress: BookProgress?,
     coverPath: String?,
     isActive: Boolean,
-    collections: List<BookCollection>,
+    activeCollectionName: String?,
     onPlay: () -> Unit,
-    onAddToCollection: (Long) -> Unit,
-    onCreateNewCollection: () -> Unit,
+    onOpenProperties: () -> Unit,
+    onOpenAddToCollection: () -> Unit,
+    onRemoveFromCollection: (() -> Unit)?,
+    onMarkAsFinished: () -> Unit,
     onResetProgress: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val fraction = if (progress != null && progress.durationMs > 0L) {
+    val rowInteraction = remember { MutableInteractionSource() }
+    val isHovered by rowInteraction.collectIsHoveredAsState()
+
+    val hasKnownDuration = progress != null && progress.durationMs > 0L
+    val hasStarted = progress != null && progress.positionMs > 0L
+    val fraction = if (hasKnownDuration) {
         (progress.positionMs.toFloat() / progress.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
+    val percentInt = if (hasKnownDuration) (fraction * 100f).toInt().coerceIn(0, 100) else null
+
+    val rowBg = when {
+        isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+        isHovered || menuExpanded -> MaterialTheme.colorScheme.surfaceContainerLow
+        else -> MaterialTheme.colorScheme.background
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-                else MaterialTheme.colorScheme.background
-            )
+            .clip(RoundedCornerShape(12.dp))
+            .hoverable(rowInteraction)
+            .handPointer()
+            .background(rowBg)
             .clickable(onClick = onPlay)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(start = 10.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         DesktopBookCoverArtwork(
             coverPath = coverPath,
             contentDescription = book.name,
             size = 56.dp,
-            cornerRadius = 8.dp
+            cornerRadius = 8.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
         )
         Column(
             modifier = Modifier.weight(1f),
@@ -451,24 +728,21 @@ private fun DesktopBookRow(
                 text = BookTitleFormatter.format(book.name),
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontFamily = DesktopEditorialSerifFontFamily,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.5.sp,
+                    lineHeight = 22.sp
                 ),
                 color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             val metaParts = buildList {
+                if (hasStarted) {
+                    add(TimeFormatter.formatMs(progress.positionMs))
+                }
                 book.sizeBytes?.let { add(FileSizeFormatter.format(it)) }
                 val folder = book.relativePath.substringBeforeLast('/', "")
                 if (folder.isNotBlank()) add(folder)
-                if (progress != null && progress.positionMs > 0L) {
-                    val posText = if (progress.durationMs > 0L) {
-                        "${(fraction * 100f).toInt()}% (${TimeFormatter.formatMs(progress.positionMs)})"
-                    } else {
-                        TimeFormatter.formatMs(progress.positionMs)
-                    }
-                    add(posText)
-                }
             }
             Text(
                 text = metaParts.joinToString(" · "),
@@ -477,64 +751,204 @@ private fun DesktopBookRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (fraction > 0.005f) {
-                LinearProgressIndicator(
-                    progress = { fraction },
-                    strokeCap = StrokeCap.Round,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    modifier = Modifier.width(160.dp).height(3.dp)
-                )
-            }
         }
 
-        Box {
-            IconButton(onClick = { menuExpanded = true }) {
-                Icon(
-                    DesktopIcons.MoreVert,
-                    contentDescription = "Book options",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false }
+        // Right-aligned structured progress & action cluster — keeps progress and ⋮ united
+        // on a consistent scannable column across wide desktop monitors.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                modifier = Modifier.width(136.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                DropdownMenuItem(
-                    text = { Text("Play now") },
-                    onClick = {
-                        menuExpanded = false
-                        onPlay()
+                when {
+                    percentInt != null && hasStarted -> {
+                        Text(
+                            text = "$percentInt%",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ).tabular(),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            strokeCap = StrokeCap.Round,
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.5.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                        )
                     }
-                )
-                collections.forEach { col ->
-                    DropdownMenuItem(
-                        text = { Text("Add to \"${col.name}\"") },
-                        onClick = {
-                            menuExpanded = false
-                            onAddToCollection(col.id)
-                        }
+                    percentInt != null -> {
+                        Text(
+                            text = "0%",
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                        )
+                        LinearProgressIndicator(
+                            progress = { 0f },
+                            strokeCap = StrokeCap.Round,
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.5.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                        )
+                    }
+                    else -> {
+                        Text(
+                            text = "Not started",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        )
+                    }
+                }
+            }
+
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(32.dp).handPointer()
+                ) {
+                    Icon(
+                        DesktopIcons.MoreVert,
+                        contentDescription = "Book options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                            alpha = if (isHovered || menuExpanded) 0.95f else 0.55f
+                        ),
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-                DropdownMenuItem(
-                    text = { Text("New collection...") },
-                    onClick = {
-                        menuExpanded = false
-                        onCreateNewCollection()
-                    }
-                )
-                if (progress != null && progress.positionMs > 0L) {
-                    HorizontalDivider()
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false }
+                ) {
                     DropdownMenuItem(
-                        text = { Text("Reset progress") },
+                        text = { Text("Properties") },
                         onClick = {
                             menuExpanded = false
-                            onResetProgress()
+                            onOpenProperties()
                         }
                     )
+                    DropdownMenuItem(
+                        text = { Text("Add to collection") },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenAddToCollection()
+                        }
+                    )
+                    if (onRemoveFromCollection != null && activeCollectionName != null) {
+                        DropdownMenuItem(
+                            text = { Text("Remove from \"$activeCollectionName\"") },
+                            onClick = {
+                                menuExpanded = false
+                                onRemoveFromCollection()
+                            }
+                        )
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Mark as finished") },
+                        onClick = {
+                            menuExpanded = false
+                            onMarkAsFinished()
+                        }
+                    )
+                    if (progress != null && progress.positionMs > 0L) {
+                        DropdownMenuItem(
+                            text = { Text("Reset progress", color = MaterialTheme.colorScheme.error) },
+                            onClick = {
+                                menuExpanded = false
+                                onResetProgress()
+                            }
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DesktopBookPropertiesDialog(
+    book: WebDavItem,
+    account: WebDavAccount?,
+    progress: BookProgress?,
+    chapterCount: Int?,
+    onDismiss: () -> Unit
+) {
+    val displayTitle = BookTitleFormatter.format(book.name)
+    val formatExt = book.name.substringAfterLast('.', "").uppercase().ifBlank { "AUDIO" }
+    val sizeText = book.sizeBytes?.let { FileSizeFormatter.format(it) } ?: "Unknown"
+    val accountSummary = when {
+        account != null && account.username.isNotBlank() -> "${account.name} (${account.username})"
+        account != null -> account.name
+        else -> WebDavAccount.DEFAULT_PRIMARY_NAME
+    }
+    val hostText = account?.hostLabel?.takeIf { it.isNotBlank() }
+    val progressSummary = when {
+        progress == null || (progress.positionMs <= 0L && progress.durationMs <= 0L) -> "Not started"
+        progress.durationMs > 0L -> {
+            val pct = ((progress.positionMs.toFloat() / progress.durationMs.toFloat()) * 100f)
+                .toInt()
+                .coerceIn(0, 100)
+            val speed = PlaybackSpeedConfig.formatSpeed(progress.playbackSpeed)
+            "${TimeFormatter.formatMs(progress.positionMs)} / ${TimeFormatter.formatMs(progress.durationMs)} ($pct%) · $speed"
+        }
+        else -> "${TimeFormatter.formatMs(progress.positionMs)} · ${PlaybackSpeedConfig.formatSpeed(progress.playbackSpeed)}"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Properties") },
+        text = {
+            Column(
+                modifier = Modifier.widthIn(min = 340.dp, max = 460.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                DesktopPropertyRow("Title", displayTitle)
+                DesktopPropertyRow("File", book.name)
+                DesktopPropertyRow(
+                    "Account",
+                    if (hostText != null) "$accountSummary\n$hostText" else accountSummary
+                )
+                DesktopPropertyRow("Path", book.relativePath.ifBlank { "/" })
+                DesktopPropertyRow("Format & Size", "$formatExt · $sizeText")
+                DesktopPropertyRow("Progress", progressSummary)
+                if (chapterCount != null && chapterCount > 0) {
+                    DesktopPropertyRow("Chapters", "$chapterCount chapters")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+@Composable
+private fun DesktopPropertyRow(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium.tabular(),
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 

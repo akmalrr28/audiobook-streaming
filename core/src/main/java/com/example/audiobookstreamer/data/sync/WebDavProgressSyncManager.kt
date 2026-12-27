@@ -1,6 +1,7 @@
 package com.example.audiobookstreamer.data.sync
 
 import com.example.audiobookstreamer.core.CoreLogger
+import com.example.audiobookstreamer.data.model.BookIdentity
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.storage.BookProgress
@@ -78,7 +79,9 @@ class WebDavProgressSyncManager(
             }
             _state.value = SyncState.Syncing
             try {
-                val baseUrl = WebDavUrlResolver.normalizeDirectoryUrl(settings.baseUrl)
+                val primaryAccount = settings.primaryAccount
+                    ?: return@withLock Result.failure(IllegalArgumentException("No active WebDAV account"))
+                val baseUrl = WebDavUrlResolver.normalizeDirectoryUrl(primaryAccount.baseUrl)
                     ?: return@withLock Result.failure(IllegalArgumentException("Invalid WebDAV URL"))
 
                 val client = baseOkHttpClient.newBuilder()
@@ -89,8 +92,8 @@ class WebDavProgressSyncManager(
                     .addInterceptor(
                         BasicAuthInterceptor(
                             allowedHost = baseUrl.host,
-                            username = settings.username,
-                            password = settings.password
+                            username = primaryAccount.username,
+                            password = primaryAccount.password
                         )
                     )
                     .build()
@@ -107,24 +110,28 @@ class WebDavProgressSyncManager(
                     deviceName = deviceName
                 )
 
-                val bookIdByRelPath = HashMap<String, String>()
+                val bookIdBySyncKey = HashMap<String, String>()
                 knownCatalogBooks.forEach { item ->
                     if (!item.isDirectory) {
-                        val key = ProgressSyncSnapshot.normalizeRelativePath(item.relativePath)
-                        if (key.isNotEmpty()) bookIdByRelPath[key] = item.url
+                        val key = BookIdentity.buildSyncKey(item.accountId, item.relativePath)
+                        if (key.isNotEmpty()) bookIdBySyncKey[key] = item.bookId
                     }
                 }
                 localList.forEach { local ->
-                    val key = ProgressSyncSnapshot.normalizeRelativePath(local.relativePath)
-                    if (key.isNotEmpty() && key !in bookIdByRelPath) {
-                        bookIdByRelPath[key] = local.bookId
+                    val accId = BookIdentity.extractAccountId(local.bookId)
+                    val key = BookIdentity.buildSyncKey(accId, local.relativePath)
+                    if (key.isNotEmpty() && key !in bookIdBySyncKey) {
+                        bookIdBySyncKey[key] = local.bookId
                     }
                 }
 
                 var appliedToLocal = 0
                 for (update in merged.updatesForLocal) {
-                    val bookId = bookIdByRelPath[update.relativePath]
-                        ?: resolveBookUrl(baseUrl, update.relativePath)
+                    val targetAccount = settings.findAccount(update.accountId) ?: primaryAccount
+                    val targetBase = WebDavUrlResolver.normalizeDirectoryUrl(targetAccount.baseUrl) ?: baseUrl
+                    val fallbackUrl = resolveBookUrl(targetBase, update.relativePath)
+                    val bookId = bookIdBySyncKey[update.syncKey]
+                        ?: BookIdentity.buildBookId(update.accountId, fallbackUrl)
                     progressStore.upsert(
                         BookProgress(
                             bookId = bookId,

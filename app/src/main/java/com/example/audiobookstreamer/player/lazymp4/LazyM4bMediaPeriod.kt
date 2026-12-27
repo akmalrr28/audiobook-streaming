@@ -42,7 +42,8 @@ internal class LazyM4bMediaPeriod(
     private val loadErrorHandlingPolicy: LoadErrorHandlingPolicy,
     allocator: Allocator,
     private val onFirstAudioFrameQueued: () -> Unit,
-    private val cancellableCallFactory: CancellableCallFactory? = null
+    private val cancellableCallFactory: CancellableCallFactory? = null,
+    private val cacheKey: String? = null
 ) : MediaPeriod, Loader.Callback<LazyM4bMediaPeriod.AudioChunkLoadable> {
 
     private val audioFormat: Format = buildAudioFormat(sampleIndex.header.audioTrack)
@@ -456,11 +457,14 @@ internal class LazyM4bMediaPeriod(
 
             val runLength = (runEndOffset - runStartOffset).coerceAtLeast(1L)
             val dataSource = dataSourceFactory.createDataSource()
-            val dataSpec = DataSpec.Builder()
+            val specBuilder = DataSpec.Builder()
                 .setUri(uri)
                 .setPosition(runStartOffset)
                 .setLength(runLength)
-                .build()
+            if (!cacheKey.isNullOrBlank()) {
+                specBuilder.setKey(cacheKey)
+            }
+            val dataSpec = specBuilder.build()
 
             try {
                 dataSource.open(dataSpec)

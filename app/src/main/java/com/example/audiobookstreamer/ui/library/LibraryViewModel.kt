@@ -5,13 +5,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.audiobookstreamer.data.library.BookCoverRepository
 import com.example.audiobookstreamer.data.library.LibraryCollectionRepository
+import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
 import com.example.audiobookstreamer.data.progress.ChapterCacheRepository
 import com.example.audiobookstreamer.data.progress.ProgressRepository
 import com.example.audiobookstreamer.data.webdav.WebDavClient
 import com.example.audiobookstreamer.data.webdav.WebDavException
-import com.example.audiobookstreamer.data.webdav.WebDavUrlResolver
 import com.example.audiobookstreamer.player.ChapterNavigator
 import com.example.audiobookstreamer.ui.common.ChapterLabelFormatter
 import kotlinx.coroutines.Job
@@ -79,8 +79,9 @@ class LibraryViewModel(
             collectionRepository.observeCachedBooks().collect { cachedBooks ->
                 _uiState.update { it.copy(allBooks = cachedBooks) }
                 if (cachedBooks.isNotEmpty()) {
-                    coverRepository.loadCachedPaths(cachedBooks.map { it.url })
-                    scheduleCoverPrefetch(cachedBooks.map { it.url })
+                    val bookIds = cachedBooks.map { it.bookId }
+                    coverRepository.loadCachedPaths(bookIds)
+                    scheduleCoverPrefetch(bookIds)
                 }
             }
         }
@@ -99,9 +100,18 @@ class LibraryViewModel(
         }
         viewModelScope.launch {
             settingsRepository.settingsFlow
-                .distinctUntilChangedBy { Triple(it.baseUrl, it.username, it.password) }
+                .distinctUntilChangedBy { settings ->
+                    settings.effectiveAccounts.map { acc ->
+                        listOf(acc.id, acc.name, acc.baseUrl, acc.username, acc.password, acc.enabled, acc.isPrimary)
+                    }
+                }
                 .collect { settings ->
                     latestSettings = settings
+                    // Keep passwords out of UI state while exposing account names & hosts for Properties.
+                    val safeAccounts = settings.effectiveAccounts.associate { acc ->
+                        acc.id to acc.copy(password = "")
+                    }
+                    _uiState.update { it.copy(accountsById = safeAccounts) }
                     syncLibrary(settings)
                 }
         }
@@ -143,12 +153,12 @@ class LibraryViewModel(
 
     fun startEditCollectionSelection(collectionId: Long) {
         val current = _uiState.value.collections.firstOrNull { it.id == collectionId } ?: return
-        val knownUrls = _uiState.value.allBooks.mapTo(HashSet()) { it.url }
+        val knownIds = _uiState.value.allBooks.mapTo(HashSet()) { it.bookId }
         _uiState.update {
             it.copy(
                 selectionPurpose = SelectionPurpose.EDIT_COLLECTION,
                 editingCollectionId = collectionId,
-                selectedBookIds = current.bookIds.filterTo(LinkedHashSet()) { it in knownUrls }
+                selectedBookIds = current.bookIds.filterTo(LinkedHashSet()) { it in knownIds }
             )
         }
     }
@@ -250,8 +260,48 @@ class LibraryViewModel(
         }
     }
 
+    fun removeBookFromCollection(collectionId: Long, bookId: String) {
+        viewModelScope.launch {
+            collectionRepository.removeBookFromCollection(collectionId, bookId)
+        }
+    }
+
+    fun resetBookProgress(bookId: String) {
+        viewModelScope.launch {
+            progressRepository.resetProgress(bookId)
+            runCatching { onSyncProgress() }
+        }
+    }
+
+    fun markBookAsFinished(book: WebDavItem) {
+        viewModelScope.launch {
+            val existing = progressRepository.getProgress(book.bookId)
+            val chapters = chapterCacheRepository?.getChapters(book.bookId).orEmpty()
+            val chaptersEndMs = chapters.maxOfOrNull { it.endMs } ?: 0L
+            val knownDuration = maxOf(existing?.durationMs ?: 0L, chaptersEndMs)
+            progressRepository.markAsFinished(
+                bookId = book.bookId,
+                title = book.name,
+                relativePath = book.relativePath,
+                knownDurationMs = knownDuration
+            )
+            runCatching { onSyncProgress() }
+        }
+    }
+
+    fun loadChapterCountForProperties(bookId: String) {
+        if (bookId in _uiState.value.chapterCountByBookId) return
+        viewModelScope.launch {
+            val count = chapterCacheRepository?.getChapters(bookId)?.size ?: 0
+            _uiState.update { state ->
+                state.copy(chapterCountByBookId = state.chapterCountByBookId + (bookId to count))
+            }
+        }
+    }
+
     private fun syncLibrary(settings: WebDavSettings) {
-        if (!settings.hasCredentials) {
+        val enabledAccounts = settings.enabledAccounts
+        if (enabledAccounts.isEmpty()) {
             syncJob?.cancel()
             viewModelScope.launch {
                 collectionRepository.clearCachedBooks()
@@ -259,24 +309,12 @@ class LibraryViewModel(
             _uiState.update { state ->
                 state.copy(
                     isLoading = false,
-                    errorMessage = "Add your WebDAV URL, username, and password in Settings to load your library.",
+                    errorMessage = "Add at least one WebDAV account in Settings to load your library.",
+                    partialAccountWarning = null,
                     errorType = LibraryErrorType.MISSING_CREDENTIALS,
                     selectionPurpose = SelectionPurpose.NONE,
                     editingCollectionId = null,
                     selectedBookIds = emptySet()
-                )
-            }
-            return
-        }
-
-        val normalizedRoot = WebDavUrlResolver.normalizeDirectoryUrl(settings.baseUrl)?.toString()
-        if (normalizedRoot == null) {
-            syncJob?.cancel()
-            _uiState.update { state ->
-                state.copy(
-                    isLoading = false,
-                    errorMessage = "Your WebDAV URL isn't valid. Check it in Settings.",
-                    errorType = LibraryErrorType.OTHER
                 )
             }
             return
@@ -288,23 +326,31 @@ class LibraryViewModel(
                 it.copy(
                     isLoading = true,
                     errorMessage = null,
+                    partialAccountWarning = null,
                     errorType = LibraryErrorType.NONE
                 )
             }
 
-            val result = webDavClient.listAllAudiobooks(settings = settings)
+            val result = webDavClient.listAllAudiobooksAcrossAccounts(accounts = enabledAccounts)
             result.fold(
-                onSuccess = { books ->
-                    collectionRepository.replaceCachedBooks(books)
+                onSuccess = { scan ->
+                    collectionRepository.replaceCachedBooks(scan.books)
+                    val warning = if (scan.accountErrors.isNotEmpty()) {
+                        val failedNames = scan.accountErrors.keys.joinToString(", ")
+                        "Couldn't refresh: $failedNames"
+                    } else {
+                        null
+                    }
                     _uiState.update {
                         it.copy(
-                            allBooks = books,
+                            allBooks = scan.books,
                             isLoading = false,
                             errorMessage = null,
+                            partialAccountWarning = warning,
                             errorType = LibraryErrorType.NONE
                         )
                     }
-                    scheduleCoverPrefetch(books.map { it.url })
+                    scheduleCoverPrefetch(scan.books.map { it.bookId })
                 },
                 onFailure = { throwable ->
                     val type = when (throwable) {
@@ -323,6 +369,7 @@ class LibraryViewModel(
                         it.copy(
                             isLoading = false,
                             errorMessage = throwable.message ?: "Couldn't refresh your library. Try again.",
+                            partialAccountWarning = null,
                             errorType = type
                         )
                     }

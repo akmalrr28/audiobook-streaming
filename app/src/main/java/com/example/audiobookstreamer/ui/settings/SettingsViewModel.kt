@@ -3,6 +3,7 @@ package com.example.audiobookstreamer.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
 import com.example.audiobookstreamer.data.sync.SyncState
@@ -24,6 +25,10 @@ import kotlinx.coroutines.withContext
  * UI state for WebDAV settings and disk cache controls.
  */
 data class SettingsFormState(
+    val accounts: List<WebDavAccount> = emptyList(),
+    val showAccountDialog: Boolean = false,
+    val editingAccountId: String? = null,
+    val editingAccountName: String = "",
     val baseUrl: String = WebDavSettings.DEFAULT_KOOFR_WEBDAV_URL,
     val username: String = "",
     val password: String = "",
@@ -45,7 +50,13 @@ data class SettingsFormState(
     val playbackFeedbackMessage: String? = null,
     val cacheFeedbackMessage: String? = null,
     val isError: Boolean = false
-)
+) {
+    val hasAnyActiveAccount: Boolean
+        get() = accounts.any { it.enabled && it.hasCredentials }
+
+    val primaryAccount: WebDavAccount?
+        get() = accounts.firstOrNull { it.isPrimary } ?: accounts.firstOrNull()
+}
 
 /**
  * Manages loading and encrypted persistence of WebDAV settings and disk cache controls.
@@ -63,20 +74,19 @@ class SettingsViewModel(
 
     init {
         viewModelScope.launch {
-            val saved = settingsRepository.settingsFlow.first()
-            _formState.update {
-                it.copy(
-                    baseUrl = saved.baseUrl,
-                    username = saved.username,
-                    password = saved.password,
-                    maxCacheSizeMb = saved.maxCacheSizeMb,
-                    wifiPreloadEnabled = saved.wifiPreloadEnabled,
-                    pauseRewindSeconds = saved.pauseRewindSeconds,
-                    skipBackSeconds = saved.skipBackSeconds,
-                    skipForwardSeconds = saved.skipForwardSeconds,
-                    appTheme = saved.appTheme,
-                    progressSyncEnabled = saved.progressSyncEnabled
-                )
+            settingsRepository.settingsFlow.collect { saved ->
+                _formState.update { cur ->
+                    cur.copy(
+                        accounts = saved.effectiveAccounts,
+                        maxCacheSizeMb = saved.maxCacheSizeMb,
+                        wifiPreloadEnabled = saved.wifiPreloadEnabled,
+                        pauseRewindSeconds = saved.pauseRewindSeconds,
+                        skipBackSeconds = saved.skipBackSeconds,
+                        skipForwardSeconds = saved.skipForwardSeconds,
+                        appTheme = saved.appTheme,
+                        progressSyncEnabled = saved.progressSyncEnabled
+                    )
+                }
             }
         }
         if (syncStateFlow != null) {
@@ -94,6 +104,71 @@ class SettingsViewModel(
             mediaCacheManager.cacheSizeBytes.collect { bytes ->
                 _formState.update { it.copy(currentCacheBytes = bytes) }
             }
+        }
+    }
+
+    fun onAccountNameChange(value: String) {
+        _formState.update { it.copy(editingAccountName = value, feedbackMessage = null, isError = false) }
+    }
+
+    fun openAddAccountDialog() {
+        val count = _formState.value.accounts.size
+        _formState.update {
+            it.copy(
+                showAccountDialog = true,
+                editingAccountId = null,
+                editingAccountName = WebDavAccount.defaultLabelFor(WebDavSettings.DEFAULT_KOOFR_WEBDAV_URL, count),
+                baseUrl = WebDavSettings.DEFAULT_KOOFR_WEBDAV_URL,
+                username = "",
+                password = "",
+                feedbackMessage = null,
+                isError = false
+            )
+        }
+    }
+
+    fun openEditAccountDialog(account: WebDavAccount) {
+        _formState.update {
+            it.copy(
+                showAccountDialog = true,
+                editingAccountId = account.id,
+                editingAccountName = account.name,
+                baseUrl = account.baseUrl,
+                username = account.username,
+                password = account.password,
+                feedbackMessage = null,
+                isError = false
+            )
+        }
+    }
+
+    fun dismissAccountDialog() {
+        _formState.update {
+            it.copy(
+                showAccountDialog = false,
+                feedbackMessage = null,
+                isError = false,
+                isTestingConnection = false,
+                isSaving = false
+            )
+        }
+    }
+
+    fun setAccountEnabled(accountId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setAccountEnabled(accountId, enabled)
+        }
+    }
+
+    fun setPrimaryAccount(accountId: String) {
+        viewModelScope.launch {
+            settingsRepository.setPrimaryAccount(accountId)
+        }
+    }
+
+    fun deleteAccount(accountId: String) {
+        viewModelScope.launch {
+            settingsRepository.deleteAccount(accountId)
         }
     }
 
@@ -322,22 +397,52 @@ class SettingsViewModel(
     fun saveSettings() {
         val current = _formState.value
         val trimmedUrl = current.baseUrl.trim()
-        if (!validateInputs(trimmedUrl, current.username, current.password)) return
+        val trimmedUser = current.username.trim()
+        if (!validateInputs(trimmedUrl, trimmedUser, current.password)) return
+
+        val candidateIdentity = WebDavAccount.normalizeIdentityKey(trimmedUrl, trimmedUser)
+        val duplicate = current.accounts.firstOrNull { existing ->
+            existing.id != current.editingAccountId &&
+                WebDavAccount.normalizeIdentityKey(existing.baseUrl, existing.username) == candidateIdentity
+        }
+        if (duplicate != null) {
+            _formState.update {
+                it.copy(
+                    feedbackMessage = "This account is already added as \"${duplicate.name}\".",
+                    isError = true
+                )
+            }
+            return
+        }
 
         viewModelScope.launch {
             _formState.update { it.copy(isSaving = true, feedbackMessage = null, isError = false) }
             try {
-                settingsRepository.saveCredentials(
-                    baseUrl = trimmedUrl,
-                    username = current.username,
-                    password = current.password,
-                    maxCacheSizeMb = current.maxCacheSizeMb
+                val existing = current.accounts.firstOrNull { it.id == current.editingAccountId }
+                val accountId = existing?.id ?: if (current.accounts.isEmpty()) {
+                    WebDavAccount.PRIMARY_ID
+                } else {
+                    WebDavAccount.deterministicId(trimmedUrl, trimmedUser)
+                }
+                val label = current.editingAccountName.trim().ifEmpty {
+                    WebDavAccount.defaultLabelFor(trimmedUrl, current.accounts.size)
+                }
+                settingsRepository.upsertAccount(
+                    WebDavAccount(
+                        id = accountId,
+                        name = label,
+                        baseUrl = trimmedUrl,
+                        username = trimmedUser,
+                        password = current.password,
+                        enabled = existing?.enabled ?: true,
+                        isPrimary = existing?.isPrimary ?: current.accounts.isEmpty()
+                    )
                 )
                 _formState.update {
                     it.copy(
-                        baseUrl = trimmedUrl,
                         isSaving = false,
-                        feedbackMessage = "Settings saved securely.",
+                        showAccountDialog = false,
+                        feedbackMessage = null,
                         isError = false
                     )
                 }
@@ -345,7 +450,7 @@ class SettingsViewModel(
                 _formState.update {
                     it.copy(
                         isSaving = false,
-                        feedbackMessage = "Couldn't save settings: ${e.localizedMessage ?: "unknown error"}",
+                        feedbackMessage = "Couldn't save account: ${e.localizedMessage ?: "unknown error"}",
                         isError = true
                     )
                 }

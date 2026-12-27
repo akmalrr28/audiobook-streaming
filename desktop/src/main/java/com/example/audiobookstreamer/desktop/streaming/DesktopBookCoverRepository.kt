@@ -59,7 +59,7 @@ class DesktopBookCoverRepository(
     fun seedFromDisk(books: List<WebDavItem>) {
         val found = HashMap<String, String>()
         for (book in books) {
-            getExistingCoverPath(book.url)?.let { found[book.url] = it }
+            getExistingCoverPath(book.bookId)?.let { found[book.bookId] = it }
         }
         if (found.isNotEmpty()) {
             _coverPaths.value = _coverPaths.value + found
@@ -72,14 +72,14 @@ class DesktopBookCoverRepository(
         prefetchJob = scope.launch {
             for (book in books) {
                 if (book.isDirectory || !SupportedAudioFormats.isMp4Container(book.name)) continue
-                if (getExistingCoverPath(book.url) != null || attemptedNoCover.contains(book.url)) continue
+                if (getExistingCoverPath(book.bookId) != null || attemptedNoCover.contains(book.bookId)) continue
 
                 while (isPlaybackBusy()) {
                     delay(800L)
                 }
 
                 try {
-                    fetchCoverForBook(book.url)
+                    fetchCoverForBook(book)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
@@ -105,17 +105,17 @@ class DesktopBookCoverRepository(
         }.getOrNull()
     }
 
-    private fun fetchCoverForBook(bookUrl: String) {
-        val rawReader = OkHttpCachedByteRangeReader(diskCache, bookUrl)
+    private fun fetchCoverForBook(book: WebDavItem) {
+        val rawReader = OkHttpCachedByteRangeReader(diskCache, book.url, book.accountId)
         val pagedReader = PagedByteRangeReader(rawReader)
-        val header = headerCache.get(bookUrl) ?: LazyMp4HeaderParser.parse(pagedReader).also { parsed ->
-            headerCache.put(bookUrl, parsed)
+        val header = headerCache.get(book.bookId) ?: LazyMp4HeaderParser.parse(pagedReader).also { parsed ->
+            headerCache.put(book.bookId, parsed)
         }
         val coverBytes = LazyMp4CoverLoader.loadCoverBytes(header, pagedReader)
         if (coverBytes != null && coverBytes.isNotEmpty()) {
-            saveCoverBytes(bookUrl, coverBytes)
+            saveCoverBytes(book.bookId, coverBytes)
         } else {
-            attemptedNoCover.add(bookUrl)
+            attemptedNoCover.add(book.bookId)
         }
     }
 

@@ -2,6 +2,7 @@ package com.example.audiobookstreamer.data.storage
 
 import com.example.audiobookstreamer.data.library.BookCollection
 import com.example.audiobookstreamer.data.model.BookChapter
+import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.ui.theme.AppTheme
@@ -62,6 +63,7 @@ interface SettingsStore {
     val settingsFlow: Flow<WebDavSettings>
     suspend fun currentSettings(): WebDavSettings
     suspend fun saveWebDavSettings(baseUrl: String, username: String, password: String)
+    suspend fun saveAccounts(accounts: List<WebDavAccount>)
     suspend fun saveMaxCacheSizeMb(sizeMb: Int)
     suspend fun saveWifiPreloadEnabled(enabled: Boolean)
     suspend fun savePauseRewindSeconds(seconds: Int)

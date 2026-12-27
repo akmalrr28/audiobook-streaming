@@ -1,6 +1,7 @@
 package com.example.audiobookstreamer.desktop.streaming
 
 import com.example.audiobookstreamer.core.CoreLogger
+import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.player.lazymp4.CallCancellationToken
 import com.example.audiobookstreamer.player.lazymp4.LazyMp4Header
 import com.example.audiobookstreamer.player.lazymp4.LazyMp4SampleIndex
@@ -39,11 +40,16 @@ class LocalWebDavRangeProxy(
     private val cache: DesktopDiskRangeCache
 ) : Closeable {
 
+    private data class TargetEndpoint(
+        val remoteUrl: String,
+        val accountId: String
+    )
+
     private val sessionToken: String = ByteArray(24).also { SecureRandom().nextBytes(it) }
         .joinToString("") { "%02x".format(it) }
     private val keySeq = AtomicLong(0L)
-    private val urlByKey = ConcurrentHashMap<String, String>()
-    private val keyByUrl = ConcurrentHashMap<String, String>()
+    private val targetByKey = ConcurrentHashMap<String, TargetEndpoint>()
+    private val keyByTarget = ConcurrentHashMap<String, String>()
     private val lazyHeaderByKey = ConcurrentHashMap<String, LazyMp4Header>()
     private val sampleIndexLock = Any()
     private val sampleIndexByKey = object : LinkedHashMap<String, LazyMp4SampleIndex>(8, 0.75f, true) {
@@ -95,9 +101,13 @@ class LocalWebDavRangeProxy(
         activeLazyToken.getAndSet(null)?.cancel()
     }
 
-    fun proxyUrlFor(remoteUrl: String, extensionHint: String = ".m4b"): String {
+    fun proxyUrlFor(
+        remoteUrl: String,
+        extensionHint: String = ".m4b",
+        accountId: String = WebDavAccount.PRIMARY_ID
+    ): String {
         if (!running.get()) start()
-        val key = registerKey(remoteUrl, extensionHint)
+        val key = registerKey(remoteUrl, extensionHint, accountId)
         return "http://127.0.0.1:$port/stream/$sessionToken/$key"
     }
 
@@ -105,10 +115,11 @@ class LocalWebDavRangeProxy(
         remoteUrl: String,
         header: LazyMp4Header,
         startMs: Long,
-        generation: Long
+        generation: Long,
+        accountId: String = WebDavAccount.PRIMARY_ID
     ): String {
         if (!running.get()) start()
-        val key = registerKey(remoteUrl, ".aac")
+        val key = registerKey(remoteUrl, ".aac", accountId)
         val prevHeader = lazyHeaderByKey.put(key, header)
         if (prevHeader != null && prevHeader !== header) {
             synchronized(sampleIndexLock) { sampleIndexByKey.remove(key) }
@@ -117,13 +128,18 @@ class LocalWebDavRangeProxy(
         return "http://127.0.0.1:$port/lazy-aac/$sessionToken/$key?startMs=$safeStart&gen=$generation"
     }
 
-    private fun getOrCreateSampleIndex(bookKey: String, remoteUrl: String, header: LazyMp4Header): LazyMp4SampleIndex {
+    private fun getOrCreateSampleIndex(
+        bookKey: String,
+        remoteUrl: String,
+        accountId: String,
+        header: LazyMp4Header
+    ): LazyMp4SampleIndex {
         synchronized(sampleIndexLock) {
             sampleIndexByKey[bookKey]?.let { existing ->
                 if (existing.header === header) return existing
             }
             val reader = PagedByteRangeReader(
-                delegate = OkHttpCachedByteRangeReader(cache, remoteUrl) { threadToken.get() },
+                delegate = OkHttpCachedByteRangeReader(cache, remoteUrl, accountId) { threadToken.get() },
                 pageSizeBytes = 64 * 1024,
                 maxCachedPages = 8
             )
@@ -136,13 +152,14 @@ class LocalWebDavRangeProxy(
         }
     }
 
-    private fun registerKey(remoteUrl: String, extensionHint: String): String {
+    private fun registerKey(remoteUrl: String, extensionHint: String, accountId: String): String {
         val ext = extensionHint.trim().lowercase().takeIf { it.startsWith(".") } ?: ".m4b"
-        val mapKey = "$remoteUrl|$ext"
-        val key = keyByUrl.computeIfAbsent(mapKey) {
+        val cleanAcc = accountId.trim().ifEmpty { WebDavAccount.PRIMARY_ID }
+        val mapKey = "$cleanAcc|$remoteUrl|$ext"
+        val key = keyByTarget.computeIfAbsent(mapKey) {
             "book-${keySeq.incrementAndGet()}$ext"
         }
-        urlByKey[key] = remoteUrl
+        targetByKey[key] = TargetEndpoint(remoteUrl = remoteUrl, accountId = cleanAcc)
         return key
     }
 
@@ -212,12 +229,14 @@ class LocalWebDavRangeProxy(
         queryString: String,
         rawOut: OutputStream
     ) {
-        val remoteUrl = urlByKey[bookKey]
+        val target = targetByKey[bookKey]
         val header = lazyHeaderByKey[bookKey]
-        if (remoteUrl == null || header == null) {
+        if (target == null || header == null) {
             writeStatus(rawOut, 404, "Not Found")
             return
         }
+        val remoteUrl = target.remoteUrl
+        val accountId = target.accountId
 
         val startMs = parseQueryLong(queryString, "startMs") ?: 0L
         val responseHeaders = buildString {
@@ -232,7 +251,7 @@ class LocalWebDavRangeProxy(
 
         val token = CallCancellationToken()
         activeLazyToken.getAndSet(token)?.cancel()
-        val sharedSampleIndex = getOrCreateSampleIndex(bookKey, remoteUrl, header)
+        val sharedSampleIndex = getOrCreateSampleIndex(bookKey, remoteUrl, accountId, header)
 
         val bufferedOut = BufferedOutputStream(rawOut, 32 * 1024)
         threadToken.set(token)
@@ -244,7 +263,8 @@ class LocalWebDavRangeProxy(
                 startMs = startMs,
                 token = token,
                 output = bufferedOut,
-                sharedSampleIndex = sharedSampleIndex
+                sharedSampleIndex = sharedSampleIndex,
+                accountId = accountId
             )
             runCatching { bufferedOut.flush() }
         } catch (_: IOException) {
@@ -265,14 +285,16 @@ class LocalWebDavRangeProxy(
         rangeHeader: String?,
         rawOut: OutputStream
     ) {
-        val remoteUrl = urlByKey[bookKey]
-        if (remoteUrl == null) {
+        val target = targetByKey[bookKey]
+        if (target == null) {
             writeStatus(rawOut, 404, "Not Found")
             return
         }
+        val remoteUrl = target.remoteUrl
+        val accountId = target.accountId
 
         val totalLength = try {
-            cache.getContentLength(remoteUrl)
+            cache.getContentLength(remoteUrl, accountId)
         } catch (t: Throwable) {
             CoreLogger.w(TAG, "Failed probing remote length: ${t.message}")
             writeStatus(rawOut, 502, "Bad Gateway")
@@ -324,7 +346,8 @@ class LocalWebDavRangeProxy(
                 url = remoteUrl,
                 startOffset = start,
                 endOffsetInclusive = end,
-                token = token
+                token = token,
+                accountId = accountId
             ) { bytes, len ->
                 rawOut.write(bytes, 0, len)
                 rawOut.flush()

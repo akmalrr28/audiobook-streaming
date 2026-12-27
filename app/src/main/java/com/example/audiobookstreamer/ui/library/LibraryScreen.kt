@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,8 +42,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -79,8 +82,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audiobookstreamer.data.db.BookProgressEntity
 import com.example.audiobookstreamer.data.library.BookCollection
+import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.progress.ResumePositionCalculator
+import com.example.audiobookstreamer.player.PlaybackSpeedConfig
 import com.example.audiobookstreamer.ui.common.AppIcons
 import com.example.audiobookstreamer.ui.common.BookCoverThumbnail
 import com.example.audiobookstreamer.ui.common.BookTitleFormatter
@@ -108,6 +113,11 @@ fun LibraryScreen(
     onExitSelectionMode: () -> Unit,
     onRenameCollection: (Long, String) -> Unit,
     onDeleteCollection: (Long) -> Unit,
+    onAddBookToCollection: (String) -> Unit = {},
+    onRemoveBookFromCollection: (Long, String) -> Unit = { _, _ -> },
+    onResetBookProgress: (String) -> Unit = {},
+    onMarkBookAsFinished: (WebDavItem) -> Unit = {},
+    onLoadBookProperties: (String) -> Unit = {},
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     bottomContentPadding: Dp = 24.dp,
@@ -115,6 +125,8 @@ fun LibraryScreen(
 ) {
     var renamingCollection by remember { mutableStateOf<BookCollection?>(null) }
     var deletingCollection by remember { mutableStateOf<BookCollection?>(null) }
+    var propertiesBook by remember { mutableStateOf<WebDavItem?>(null) }
+    var resettingProgressBook by remember { mutableStateOf<WebDavItem?>(null) }
 
     BackHandler(enabled = uiState.isSelectionMode) {
         onExitSelectionMode()
@@ -236,9 +248,10 @@ fun LibraryScreen(
                                 ) + fadeOut(tween(120))
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                    if (uiState.errorMessage != null) {
+                                    val bannerError = uiState.errorMessage ?: uiState.partialAccountWarning
+                                    if (bannerError != null) {
                                         SyncErrorInlineBanner(
-                                            message = uiState.errorMessage,
+                                            message = bannerError,
                                             onRetry = onRefresh,
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -331,7 +344,7 @@ fun LibraryScreen(
                     } else {
                         itemsIndexed(
                             items = visibleBooks,
-                            key = { _, book -> book.url }
+                            key = { _, book -> book.bookId }
                         ) { index, book ->
                             Column(
                                 modifier = Modifier.animateItem(
@@ -343,15 +356,17 @@ fun LibraryScreen(
                                     fadeOutSpec = tween(130)
                                 )
                             ) {
+                                val bookProgress = uiState.progressByBookId[book.bookId]
                                 AudiobookRow(
                                     item = book,
-                                    progress = uiState.progressByBookId[book.url],
-                                    coverPath = uiState.coverPathsByBookId[book.url],
+                                    progress = bookProgress,
+                                    coverPath = uiState.coverPathsByBookId[book.bookId],
                                     isSelectionMode = uiState.isSelectionMode,
-                                    isSelected = book.url in uiState.selectedBookIds,
+                                    isSelected = book.bookId in uiState.selectedBookIds,
+                                    activeCollectionName = activeCollection?.name,
                                     onClick = {
                                         if (uiState.isSelectionMode) {
-                                            onToggleBookSelection(book.url)
+                                            onToggleBookSelection(book.bookId)
                                         } else {
                                             onOpenBook(book)
                                         }
@@ -359,11 +374,21 @@ fun LibraryScreen(
                                     onLongClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         if (uiState.isSelectionMode) {
-                                            onToggleBookSelection(book.url)
+                                            onToggleBookSelection(book.bookId)
                                         } else {
-                                            onLongPressBook(book.url)
+                                            onLongPressBook(book.bookId)
                                         }
-                                    }
+                                    },
+                                    onOpenProperties = {
+                                        onLoadBookProperties(book.bookId)
+                                        propertiesBook = book
+                                    },
+                                    onAddToCollection = { onAddBookToCollection(book.bookId) },
+                                    onRemoveFromCollection = activeCollection?.let { col ->
+                                        { onRemoveBookFromCollection(col.id, book.bookId) }
+                                    },
+                                    onMarkAsFinished = { onMarkBookAsFinished(book) },
+                                    onResetProgress = { resettingProgressBook = book }
                                 )
                             }
                         }
@@ -393,6 +418,48 @@ fun LibraryScreen(
             onConfirmDelete = {
                 onDeleteCollection(collection.id)
                 deletingCollection = null
+            }
+        )
+    }
+
+    propertiesBook?.let { book ->
+        BookPropertiesDialog(
+            book = book,
+            account = uiState.accountsById[book.accountId],
+            progress = uiState.progressByBookId[book.bookId],
+            chapterCount = uiState.chapterCountByBookId[book.bookId],
+            onDismiss = { propertiesBook = null }
+        )
+    }
+
+    resettingProgressBook?.let { book ->
+        AlertDialog(
+            onDismissRequest = { resettingProgressBook = null },
+            title = { Text("Reset progress?") },
+            text = {
+                Text(
+                    "Start \"${BookTitleFormatter.format(book.name)}\" back from 00:00?",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onResetBookProgress(book.bookId)
+                        resettingProgressBook = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Reset")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { resettingProgressBook = null }) {
+                    Text("Cancel")
+                }
             }
         )
     }
@@ -541,9 +608,16 @@ private fun AudiobookRow(
     coverPath: String?,
     isSelectionMode: Boolean,
     isSelected: Boolean,
+    activeCollectionName: String?,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    onOpenProperties: () -> Unit,
+    onAddToCollection: () -> Unit,
+    onRemoveFromCollection: (() -> Unit)?,
+    onMarkAsFinished: () -> Unit,
+    onResetProgress: () -> Unit
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
     val displayTitle = BookTitleFormatter.format(item.name)
     val hasProgress = progress != null && progress.positionMs > 0L
     val progressFraction = if (hasProgress && progress.durationMs > 0L) {
@@ -564,8 +638,8 @@ private fun AudiobookRow(
     val percentInt = progressFraction?.let { (it * 100).toInt().coerceIn(0, 100) }
     val isDark = LocalIsDarkTheme.current
 
-    // Constant horizontal geometry (68dp cover slot, 16dp gap) prevents any text/progress
-    // horizontal jump when morphing into or out of selection mode.
+    // Constant horizontal geometry (68dp cover slot, 16dp gap, unified right content block)
+    // prevents any text/progress horizontal jump when morphing into or out of selection mode.
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -576,7 +650,7 @@ private fun AudiobookRow(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(horizontal = 10.dp, vertical = 12.dp),
+            .padding(start = 10.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -587,72 +661,235 @@ private fun AudiobookRow(
             isSelected = isSelected
         )
 
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = displayTitle,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = EditorialSerifFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 17.5.sp,
-                    lineHeight = 23.sp,
-                    letterSpacing = if (isDark) (-0.05).sp else (-0.15).sp
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+        Box(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = displayTitle,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = EditorialSerifFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 17.5.sp,
+                        lineHeight = 23.sp,
+                        letterSpacing = if (isDark) (-0.05).sp else (-0.15).sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 28.dp)
+                )
 
-            val metaParts = buildList {
-                if (progress != null && progress.positionMs > 0L) {
-                    add(TimeFormatter.formatMs(progress.positionMs))
+                val metaParts = buildList {
+                    if (progress != null && progress.positionMs > 0L) {
+                        add(TimeFormatter.formatMs(progress.positionMs))
+                    }
+                    val sizeLabel = FileSizeFormatter.format(item.sizeBytes)
+                    if (sizeLabel.isNotEmpty()) add(sizeLabel)
                 }
-                val sizeLabel = FileSizeFormatter.format(item.sizeBytes)
-                if (sizeLabel.isNotEmpty()) add(sizeLabel)
-            }
-            if (metaParts.isNotEmpty() || percentInt != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = metaParts.joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall.tabular(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (percentInt != null) {
+                if (metaParts.isNotEmpty() || percentInt != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Text(
-                            text = "$percentInt%",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.SemiBold
-                            ).tabular(),
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 8.dp)
+                            text = metaParts.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall.tabular(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
+                        if (percentInt != null) {
+                            Text(
+                                text = "$percentInt%",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold
+                                ).tabular(),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (progressFraction != null) {
+                    LinearProgressIndicator(
+                        progress = { progressFraction },
+                        strokeCap = StrokeCap.Round,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {},
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.5.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                    )
+                }
+            }
+
+            // Anchored inline with the first title line so metadata and progress bar span the
+            // full content width while preserving an unclipped 48x48dp Android touch target.
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !isSelectionMode,
+                enter = fadeIn(tween(140)),
+                exit = fadeOut(tween(100)),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 16.dp, y = (-14).dp)
+            ) {
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.MoreVert,
+                            contentDescription = "Book options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Properties") },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenProperties()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Add to collection") },
+                            onClick = {
+                                menuExpanded = false
+                                onAddToCollection()
+                            }
+                        )
+                        if (onRemoveFromCollection != null && activeCollectionName != null) {
+                            DropdownMenuItem(
+                                text = { Text("Remove from \"$activeCollectionName\"") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRemoveFromCollection()
+                                }
+                            )
+                        }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Mark as finished") },
+                            onClick = {
+                                menuExpanded = false
+                                onMarkAsFinished()
+                            }
+                        )
+                        if (hasProgress) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Reset progress",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onResetProgress()
+                                }
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+}
 
-            if (progressFraction != null) {
-                LinearProgressIndicator(
-                    progress = { progressFraction },
-                    strokeCap = StrokeCap.Round,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {},
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.5.dp)
-                        .clip(RoundedCornerShape(2.dp))
+@Composable
+private fun BookPropertiesDialog(
+    book: WebDavItem,
+    account: WebDavAccount?,
+    progress: BookProgressEntity?,
+    chapterCount: Int?,
+    onDismiss: () -> Unit
+) {
+    val displayTitle = BookTitleFormatter.format(book.name)
+    val formatExt = book.name.substringAfterLast('.', "").uppercase().ifBlank { "AUDIO" }
+    val sizeText = FileSizeFormatter.format(book.sizeBytes).ifBlank { "Unknown" }
+    val accountSummary = when {
+        account != null && account.username.isNotBlank() -> "${account.name} (${account.username})"
+        account != null -> account.name
+        else -> WebDavAccount.DEFAULT_PRIMARY_NAME
+    }
+    val hostText = account?.hostLabel?.takeIf { it.isNotBlank() }
+    val progressSummary = when {
+        progress == null || (progress.positionMs <= 0L && progress.durationMs <= 0L) -> "Not started"
+        progress.durationMs > 0L -> {
+            val pct = (ResumePositionCalculator.computeProgressFraction(progress.positionMs, progress.durationMs) * 100)
+                .toInt()
+                .coerceIn(0, 100)
+            val speed = PlaybackSpeedConfig.formatSpeed(progress.playbackSpeed)
+            "${TimeFormatter.formatMs(progress.positionMs)} / ${TimeFormatter.formatMs(progress.durationMs)} ($pct%) · $speed"
+        }
+        else -> "${TimeFormatter.formatMs(progress.positionMs)} · ${PlaybackSpeedConfig.formatSpeed(progress.playbackSpeed)}"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Properties",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PropertyDetailRow(label = "Title", value = displayTitle)
+                PropertyDetailRow(label = "File", value = book.name)
+                PropertyDetailRow(
+                    label = "Account",
+                    value = if (hostText != null) "$accountSummary\n$hostText" else accountSummary
                 )
+                PropertyDetailRow(
+                    label = "Path",
+                    value = book.relativePath.ifBlank { "/" }
+                )
+                PropertyDetailRow(label = "Format & Size", value = "$formatExt · $sizeText")
+                PropertyDetailRow(label = "Progress", value = progressSummary)
+                if (chapterCount != null && chapterCount > 0) {
+                    PropertyDetailRow(label = "Chapters", value = "$chapterCount chapters")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
             }
         }
+    )
+}
+
+@Composable
+private fun PropertyDetailRow(
+    label: String,
+    value: String
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium.tabular(),
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 

@@ -24,4 +24,7 @@ interface BookProgressDao {
 
     @Query("UPDATE book_progress SET playback_speed = :speed WHERE book_id = :bookId")
     suspend fun updatePlaybackSpeed(bookId: String, speed: Float)
+
+    @Query("UPDATE book_progress SET position_ms = 0, last_played_at = :updatedAtMs WHERE book_id = :bookId")
+    suspend fun resetPosition(bookId: String, updatedAtMs: Long)
 }

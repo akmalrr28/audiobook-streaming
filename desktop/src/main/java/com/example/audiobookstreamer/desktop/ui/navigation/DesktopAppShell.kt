@@ -3,6 +3,9 @@ package com.example.audiobookstreamer.desktop.ui.navigation
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,10 +47,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.data.library.BookCollection
+import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.storage.BookProgress
 import com.example.audiobookstreamer.desktop.ui.common.DesktopIcons
+import com.example.audiobookstreamer.desktop.ui.common.handPointer
 import com.example.audiobookstreamer.desktop.ui.library.DesktopLibraryScreen
 import com.example.audiobookstreamer.desktop.ui.player.DesktopChaptersPanel
 import com.example.audiobookstreamer.desktop.ui.player.DesktopPlayerDock
@@ -79,6 +84,7 @@ fun DesktopAppShell(
     lastPlayedBook: BookProgress?,
     progressByBookId: Map<String, BookProgress>,
     coverPathsByBookId: Map<String, String>,
+    chapterCountByBookId: Map<String, Int>,
     playerState: PlayerUiState,
     volumePercent: Int,
     isMuted: Boolean,
@@ -99,7 +105,10 @@ fun DesktopAppShell(
     onRenameCollection: (Long, String) -> Unit,
     onDeleteCollection: (Long) -> Unit,
     onAddBookToCollection: (bookId: String, collectionId: Long) -> Unit,
+    onRemoveBookFromCollection: (bookId: String, collectionId: Long) -> Unit,
+    onMarkBookAsFinished: (WebDavItem) -> Unit,
     onResetBookProgress: (String) -> Unit,
+    onLoadBookProperties: (String) -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onSkipBack: () -> Unit,
@@ -110,8 +119,12 @@ fun DesktopAppShell(
     onVolumeChange: (Int) -> Unit,
     onToggleMute: () -> Unit,
     onToggleChaptersPanel: () -> Unit,
-    onSaveWebDav: (String, String, String) -> Unit,
+    onUpsertAccount: (WebDavAccount) -> Unit,
+    onDeleteAccount: (String) -> Unit,
+    onSetPrimaryAccount: (String) -> Unit,
+    onSetAccountEnabled: (String, Boolean) -> Unit,
     onTestConnection: (String, String, String) -> Unit,
+    onClearTestConnectionState: () -> Unit,
     onMaxCacheMbChange: (Int) -> Unit,
     onClearCache: () -> Unit,
     onPauseRewindChange: (Int) -> Unit,
@@ -126,7 +139,10 @@ fun DesktopAppShell(
     }
     val visibleBooks = remember(allBooks, activeCollection) {
         if (activeCollection == null) allBooks
-        else allBooks.filter { it.url in activeCollection.bookIds }
+        else allBooks.filter { it.bookId in activeCollection.bookIds }
+    }
+    val accountsById = remember(settings.effectiveAccounts) {
+        settings.effectiveAccounts.associate { it.id to it.copy(password = "") }
     }
 
     var showCreateCollectionDialog by remember { mutableStateOf(false) }
@@ -192,6 +208,8 @@ fun DesktopAppShell(
                                 }
                             )
 
+                            Spacer(Modifier.height(2.dp))
+
                             SidebarNavItem(
                                 label = "Settings",
                                 icon = DesktopIcons.Settings,
@@ -221,7 +239,7 @@ fun DesktopAppShell(
                                         collectionNameInput = ""
                                         showCreateCollectionDialog = true
                                     },
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(26.dp).handPointer()
                                 ) {
                                     Icon(
                                         DesktopIcons.Add,
@@ -234,83 +252,107 @@ fun DesktopAppShell(
 
                             Spacer(Modifier.height(6.dp))
 
-                            LazyColumn(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                items(collections, key = { it.id }) { collection ->
-                                    var colMenuExpanded by remember { mutableStateOf(false) }
-                                    val selected = destination == DesktopDestination.LIBRARY && selectedCollectionId == collection.id
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(
-                                                if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                                                else MaterialTheme.colorScheme.surfaceContainerLow
+                            if (collections.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "Group series or favorites into custom collections.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                    )
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    items(collections, key = { it.id }) { collection ->
+                                        var colMenuExpanded by remember { mutableStateOf(false) }
+                                        val colInteraction = remember { MutableInteractionSource() }
+                                        val colHovered by colInteraction.collectIsHoveredAsState()
+                                        val selected = destination == DesktopDestination.LIBRARY && selectedCollectionId == collection.id
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .hoverable(colInteraction)
+                                                .handPointer()
+                                                .background(
+                                                    when {
+                                                        selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                                        colHovered || colMenuExpanded -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f)
+                                                        else -> MaterialTheme.colorScheme.surfaceContainerLow
+                                                    }
+                                                )
+                                                .clickable {
+                                                    onSelectCollection(collection.id)
+                                                    onSelectDestination(DesktopDestination.LIBRARY)
+                                                }
+                                                .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                DesktopIcons.Folder,
+                                                contentDescription = null,
+                                                tint = if (selected) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
                                             )
-                                            .clickable {
-                                                onSelectCollection(collection.id)
-                                                onSelectDestination(DesktopDestination.LIBRARY)
-                                            }
-                                            .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            DesktopIcons.Folder,
-                                            contentDescription = null,
-                                            tint = if (selected) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = collection.name,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                            ),
-                                            color = if (selected) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = "${collection.bookIds.size}",
-                                            style = MaterialTheme.typography.labelSmall.tabular(),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Box {
-                                            IconButton(
-                                                onClick = { colMenuExpanded = true },
-                                                modifier = Modifier.size(22.dp)
-                                            ) {
-                                                Icon(
-                                                    DesktopIcons.MoreVert,
-                                                    contentDescription = "Collection menu",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
-                                            DropdownMenu(
-                                                expanded = colMenuExpanded,
-                                                onDismissRequest = { colMenuExpanded = false }
-                                            ) {
-                                                DropdownMenuItem(
-                                                    text = { Text("Rename") },
-                                                    onClick = {
-                                                        colMenuExpanded = false
-                                                        collectionNameInput = collection.name
-                                                        renameTargetCollection = collection
-                                                    }
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("Delete") },
-                                                    onClick = {
-                                                        colMenuExpanded = false
-                                                        onDeleteCollection(collection.id)
-                                                    }
-                                                )
+                                            Text(
+                                                text = collection.name,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                                ),
+                                                color = if (selected) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = "${collection.bookIds.size}",
+                                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Box {
+                                                IconButton(
+                                                    onClick = { colMenuExpanded = true },
+                                                    modifier = Modifier.size(22.dp).handPointer()
+                                                ) {
+                                                    Icon(
+                                                        DesktopIcons.MoreVert,
+                                                        contentDescription = "Collection menu",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                                            alpha = if (colHovered || colMenuExpanded) 0.95f else 0.55f
+                                                        ),
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                                DropdownMenu(
+                                                    expanded = colMenuExpanded,
+                                                    onDismissRequest = { colMenuExpanded = false }
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Rename") },
+                                                        onClick = {
+                                                            colMenuExpanded = false
+                                                            collectionNameInput = collection.name
+                                                            renameTargetCollection = collection
+                                                        }
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text("Delete") },
+                                                        onClick = {
+                                                            colMenuExpanded = false
+                                                            onDeleteCollection(collection.id)
+                                                        }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -319,14 +361,22 @@ fun DesktopAppShell(
 
                             // Subtle WebDAV Sync status pill at sidebar footer
                             if (settings.hasCredentials && settings.progressSyncEnabled) {
+                                val syncInteraction = remember { MutableInteractionSource() }
+                                val syncHovered by syncInteraction.collectIsHoveredAsState()
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                                 Spacer(Modifier.height(8.dp))
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(8.dp))
+                                        .hoverable(syncInteraction)
+                                        .handPointer()
+                                        .background(
+                                            if (syncHovered) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f)
+                                            else MaterialTheme.colorScheme.surfaceContainerLow
+                                        )
                                         .clickable(onClick = onSyncNow)
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        .padding(horizontal = 8.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -361,6 +411,7 @@ fun DesktopAppShell(
                         DesktopDestination.LIBRARY -> DesktopLibraryScreen(
                             allBooks = allBooks,
                             visibleBooks = visibleBooks,
+                            accountsById = accountsById,
                             collections = collections,
                             activeCollection = activeCollection,
                             searchQuery = searchQuery,
@@ -368,6 +419,7 @@ fun DesktopAppShell(
                             lastPlayedBook = lastPlayedBook,
                             progressByBookId = progressByBookId,
                             coverPathsByBookId = coverPathsByBookId,
+                            chapterCountByBookId = chapterCountByBookId,
                             activePlayingBookId = playerState.activeBookId,
                             hasCredentials = settings.hasCredentials,
                             isLoading = isLibraryLoading,
@@ -378,8 +430,11 @@ fun DesktopAppShell(
                             onOpenBook = onOpenBook,
                             onResumeLastPlayed = onResumeLastPlayed,
                             onAddBookToCollection = onAddBookToCollection,
+                            onRemoveBookFromCollection = onRemoveBookFromCollection,
                             onCreateCollectionWithBook = { name, bookId -> onCreateCollection(name, listOf(bookId)) },
-                            onResetBookProgress = onResetBookProgress
+                            onMarkBookAsFinished = onMarkBookAsFinished,
+                            onResetBookProgress = onResetBookProgress,
+                            onLoadBookProperties = onLoadBookProperties
                         )
                         DesktopDestination.SETTINGS -> DesktopSettingsScreen(
                             settings = settings,
@@ -388,8 +443,12 @@ fun DesktopAppShell(
                             isTestingConnection = isTestingConnection,
                             testConnectionMessage = testConnectionMessage,
                             testConnectionSucceeded = testConnectionSucceeded,
-                            onSaveWebDav = onSaveWebDav,
+                            onUpsertAccount = onUpsertAccount,
+                            onDeleteAccount = onDeleteAccount,
+                            onSetPrimaryAccount = onSetPrimaryAccount,
+                            onSetAccountEnabled = onSetAccountEnabled,
                             onTestConnection = onTestConnection,
+                            onClearTestConnectionState = onClearTestConnectionState,
                             onMaxCacheMbChange = onMaxCacheMbChange,
                             onClearCache = onClearCache,
                             onPauseRewindChange = onPauseRewindChange,
@@ -504,13 +563,21 @@ private fun SidebarNavItem(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
+            .hoverable(interactionSource)
+            .handPointer()
             .background(
-                if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                else MaterialTheme.colorScheme.surfaceContainerLow
+                when {
+                    selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    isHovered -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f)
+                    else -> MaterialTheme.colorScheme.surfaceContainerLow
+                }
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 9.dp),

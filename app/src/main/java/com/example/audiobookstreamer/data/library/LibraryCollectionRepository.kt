@@ -47,14 +47,15 @@ class LibraryCollectionRepository(
         val entities = books
             .asSequence()
             .filter { !it.isDirectory }
-            .distinctBy { it.url }
+            .distinctBy { it.bookId }
             .map { item ->
                 LibraryBookEntity(
-                    bookId = item.url,
+                    bookId = item.bookId,
                     name = item.name,
                     relativePath = item.relativePath,
                     sizeBytes = item.sizeBytes,
-                    syncedAtMs = now
+                    syncedAtMs = now,
+                    accountId = item.accountId
                 )
             }
             .toList()
@@ -118,5 +119,9 @@ class LibraryCollectionRepository(
                 CollectionBookEntity(collectionId = collectionId, bookId = bookId, addedAtMs = now)
             }
         collectionDao.replaceMemberships(collectionId, memberships)
+    }
+
+    suspend fun removeBookFromCollection(collectionId: Long, bookId: String) {
+        collectionDao.deleteMembership(collectionId, bookId)
     }
 }

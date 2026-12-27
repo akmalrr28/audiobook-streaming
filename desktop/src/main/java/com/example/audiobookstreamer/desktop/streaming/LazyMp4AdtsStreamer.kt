@@ -1,6 +1,7 @@
 package com.example.audiobookstreamer.desktop.streaming
 
 import com.example.audiobookstreamer.core.CoreLogger
+import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.player.lazymp4.CallCancellationToken
 import com.example.audiobookstreamer.player.lazymp4.LazyMp4Header
 import com.example.audiobookstreamer.player.lazymp4.LazyMp4SampleIndex
@@ -32,7 +33,8 @@ object LazyMp4AdtsStreamer {
         startMs: Long,
         token: CallCancellationToken,
         output: OutputStream,
-        sharedSampleIndex: LazyMp4SampleIndex? = null
+        sharedSampleIndex: LazyMp4SampleIndex? = null,
+        accountId: String = WebDavAccount.PRIMARY_ID
     ): Long {
         val adts = AdtsFrameWriter.fromAudioTrack(header.audioTrack)
             ?: throw IOException("Audio track is not ADTS-compatible AAC")
@@ -41,7 +43,7 @@ object LazyMp4AdtsStreamer {
         val sampleIndex = sharedSampleIndex ?: LazyMp4SampleIndex(
             header = header,
             reader = PagedByteRangeReader(
-                delegate = OkHttpCachedByteRangeReader(cache, remoteUrl, token),
+                delegate = OkHttpCachedByteRangeReader(cache, remoteUrl, token, accountId),
                 pageSizeBytes = 64 * 1024,
                 maxCachedPages = 8
             ),
@@ -102,7 +104,8 @@ object LazyMp4AdtsStreamer {
                 url = remoteUrl,
                 startOffset = runStartOffset,
                 endOffsetInclusive = runEndInclusive,
-                token = token
+                token = token,
+                accountId = accountId
             ) { wireBytes, wireLen ->
                 var off = 0
                 var rem = wireLen
@@ -149,7 +152,12 @@ object LazyMp4AdtsStreamer {
                 output.flush()
                 bytesSinceFlush = 0
             }
-            currentSample += runSizes.size
+            if (!token.isCanceled && sampleCursorInRun < runSizes.size) {
+                throw IOException(
+                    "Truncated AAC sample run at sample ${currentSample + sampleCursorInRun}/${currentSample + runSizes.size}"
+                )
+            }
+            currentSample += sampleCursorInRun
         }
 
         return actualStartMs

@@ -47,4 +47,31 @@ class ProgressRepository(
         if (bookId.isBlank()) return
         dao.updatePlaybackSpeed(bookId, playbackSpeed)
     }
+
+    suspend fun resetProgress(bookId: String) {
+        if (bookId.isBlank()) return
+        dao.resetPosition(bookId, clockMs())
+    }
+
+    suspend fun markAsFinished(
+        bookId: String,
+        title: String,
+        relativePath: String,
+        knownDurationMs: Long
+    ) {
+        if (bookId.isBlank()) return
+        val existing = dao.getByBookId(bookId)
+        val resolvedDuration = maxOf(existing?.durationMs ?: 0L, knownDurationMs).coerceAtLeast(1_000L)
+        dao.upsert(
+            BookProgressEntity(
+                bookId = bookId,
+                title = existing?.title?.takeIf { it.isNotBlank() } ?: title,
+                relativePath = existing?.relativePath?.takeIf { it.isNotBlank() } ?: relativePath,
+                positionMs = resolvedDuration,
+                durationMs = resolvedDuration,
+                lastPlayedAt = clockMs(),
+                playbackSpeed = existing?.playbackSpeed ?: 1.0f
+            )
+        )
+    }
 }

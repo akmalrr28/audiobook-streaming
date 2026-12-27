@@ -82,10 +82,24 @@ class DesktopDatabase(
                     `relative_path` TEXT NOT NULL,
                     `size_bytes` INTEGER,
                     `synced_at_ms` INTEGER NOT NULL,
+                    `account_id` TEXT NOT NULL DEFAULT 'primary',
                     PRIMARY KEY(`book_id`)
                 )
                 """.trimIndent()
             )
+            // Non-destructive additive migration for existing Desktop DBs created before v1.1.0.
+            var hasAccountIdCol = false
+            st.executeQuery("PRAGMA table_info(`library_books`)").use { rs ->
+                while (rs.next()) {
+                    if (rs.getString("name").equals("account_id", ignoreCase = true)) {
+                        hasAccountIdCol = true
+                        break
+                    }
+                }
+            }
+            if (!hasAccountIdCol) {
+                st.execute("ALTER TABLE `library_books` ADD COLUMN `account_id` TEXT NOT NULL DEFAULT 'primary'")
+            }
             st.execute(
                 """
                 CREATE TABLE IF NOT EXISTS `book_collections` (

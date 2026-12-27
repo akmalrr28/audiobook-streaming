@@ -59,6 +59,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.player.CacheConfig
 import com.example.audiobookstreamer.player.PlaybackRewindConfig
 import com.example.audiobookstreamer.ui.common.AppIcons
@@ -72,7 +73,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * Focused sub-pages inside the Settings tab so each category stays calm and uncluttered.
  */
 enum class SettingsSection(val title: String) {
-    WEBDAV("WebDAV Connection"),
+    WEBDAV("WebDAV Accounts"),
     APPEARANCE("Appearance"),
     PLAYBACK("Playback"),
     STORAGE("Storage & Cache")
@@ -87,9 +88,16 @@ fun SettingsScreen(
     formState: SettingsFormState,
     activeSection: SettingsSection?,
     onSelectSection: (SettingsSection?) -> Unit,
+    onAccountNameChange: (String) -> Unit = {},
     onBaseUrlChange: (String) -> Unit,
     onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
+    onOpenAddAccount: () -> Unit = {},
+    onOpenEditAccount: (WebDavAccount) -> Unit = {},
+    onDismissAccountDialog: () -> Unit = {},
+    onSetAccountEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    onSetPrimaryAccount: (String) -> Unit = {},
+    onDeleteAccount: (String) -> Unit = {},
     onTestConnectionClick: () -> Unit,
     onSaveClick: () -> Unit,
     onMaxCacheSizeChange: (Int) -> Unit,
@@ -139,9 +147,16 @@ fun SettingsScreen(
             SettingsSection.WEBDAV -> WebDavSettingsPage(
                 formState = formState,
                 bottomContentPadding = bottomContentPadding,
+                onAccountNameChange = onAccountNameChange,
                 onBaseUrlChange = onBaseUrlChange,
                 onUsernameChange = onUsernameChange,
                 onPasswordChange = onPasswordChange,
+                onOpenAddAccount = onOpenAddAccount,
+                onOpenEditAccount = onOpenEditAccount,
+                onDismissAccountDialog = onDismissAccountDialog,
+                onSetAccountEnabled = onSetAccountEnabled,
+                onSetPrimaryAccount = onSetPrimaryAccount,
+                onDeleteAccount = onDeleteAccount,
                 onTestConnectionClick = onTestConnectionClick,
                 onSaveClick = onSaveClick,
                 onProgressSyncChange = onProgressSyncChange,
@@ -180,15 +195,21 @@ private fun SettingsHub(
     bottomContentPadding: Dp,
     onSelectSection: (SettingsSection) -> Unit
 ) {
-    val hostSummary = remember(formState.baseUrl, formState.username, formState.password) {
-        if (formState.username.isBlank() || formState.password.isBlank()) {
-            "Not connected yet"
-        } else {
-            val host = formState.baseUrl.trim().toHttpUrlOrNull()?.host
-            if (!host.isNullOrBlank()) "$host · Connected" else "Connected"
+    val activeCount = remember(formState.accounts) {
+        formState.accounts.count { it.enabled && it.hasCredentials }
+    }
+    val hostSummary = remember(formState.accounts, activeCount) {
+        when {
+            activeCount == 0 -> "Not connected yet"
+            activeCount == 1 -> {
+                val acc = formState.accounts.first { it.enabled && it.hasCredentials }
+                val host = acc.baseUrl.trim().toHttpUrlOrNull()?.host
+                if (!host.isNullOrBlank()) "$host · Connected" else "1 account connected"
+            }
+            else -> "$activeCount accounts connected"
         }
     }
-    val hasMissingCreds = formState.username.isBlank() || formState.password.isBlank()
+    val hasMissingCreds = activeCount == 0
     val playbackSummary = remember(
         formState.pauseRewindSeconds,
         formState.skipBackSeconds,
@@ -339,16 +360,22 @@ private fun SettingsMenuRow(
 private fun WebDavSettingsPage(
     formState: SettingsFormState,
     bottomContentPadding: Dp,
+    onAccountNameChange: (String) -> Unit,
     onBaseUrlChange: (String) -> Unit,
     onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
+    onOpenAddAccount: () -> Unit,
+    onOpenEditAccount: (WebDavAccount) -> Unit,
+    onDismissAccountDialog: () -> Unit,
+    onSetAccountEnabled: (String, Boolean) -> Unit,
+    onSetPrimaryAccount: (String) -> Unit,
+    onDeleteAccount: (String) -> Unit,
     onTestConnectionClick: () -> Unit,
     onSaveClick: () -> Unit,
     onProgressSyncChange: (Boolean) -> Unit,
     onSyncNowClick: () -> Unit
 ) {
-    var passwordVisible by remember { mutableStateOf(false) }
-    var showSetupHelp by rememberSaveable { mutableStateOf(false) }
+    var deletingAccount by remember { mutableStateOf<WebDavAccount?>(null) }
 
     Column(
         modifier = Modifier
@@ -358,129 +385,130 @@ private fun WebDavSettingsPage(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            text = "Your password is encrypted on this device with Android Keystore.",
+            text = "Connect one or more WebDAV accounts (e.g. multiple Koofr 10 GB accounts) into one unified library. Passwords stay encrypted locally with Android Keystore.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        OutlinedTextField(
-            value = formState.baseUrl,
-            onValueChange = onBaseUrlChange,
-            label = { Text("WebDAV URL") },
-            placeholder = { Text("https://app.koofr.net/dav/Koofr/") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        OutlinedTextField(
-            value = formState.username,
-            onValueChange = onUsernameChange,
-            label = { Text("Username or email") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        OutlinedTextField(
-            value = formState.password,
-            onValueChange = onPasswordChange,
-            label = { Text("Password or app password") },
-            singleLine = true,
-            visualTransformation = if (passwordVisible) {
-                VisualTransformation.None
-            } else {
-                PasswordVisualTransformation()
-            },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            trailingIcon = {
-                TextButton(onClick = { passwordVisible = !passwordVisible }) {
-                    Text(if (passwordVisible) "Hide" else "Show")
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        TextButton(
-            onClick = { showSetupHelp = !showSetupHelp },
-            modifier = Modifier.align(Alignment.Start)
-        ) {
-            Text(
-                if (showSetupHelp) "Hide setup tips" else "Need help with Koofr or Nextcloud?"
-            )
-        }
-
-        if (showSetupHelp) {
+        if (formState.accounts.isEmpty()) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                shape = MaterialTheme.shapes.medium,
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Koofr: Use https://app.koofr.net/dav/Koofr/ and create an App Password under Preferences → Password → App passwords.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "No WebDAV accounts yet",
+                        style = MaterialTheme.typography.titleSmall
                     )
                     Text(
-                        text = "Nextcloud: Copy your WebDAV URL from Files → Settings and generate an App Password in Security → Devices & sessions.",
+                        text = "Add your first Koofr, Nextcloud, or WebDAV account to start streaming.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OutlinedButton(
-                onClick = onTestConnectionClick,
-                enabled = !formState.isTestingConnection && !formState.isSaving,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(if (formState.isTestingConnection) "Testing..." else "Test Connection")
-            }
-
-            Button(
-                onClick = onSaveClick,
-                enabled = !formState.isSaving && !formState.isTestingConnection,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(if (formState.isSaving) "Saving..." else "Save Settings")
-            }
-        }
-
-        val feedback = formState.feedbackMessage
-        if (feedback != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (!formState.isError) {
-                    Icon(
-                        imageVector = AppIcons.CheckCircle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Text(
-                    text = feedback,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (formState.isError) {
-                        MaterialTheme.colorScheme.error
+        } else {
+            formState.accounts.forEach { account ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    border = if (account.isPrimary) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
                     } else {
-                        MaterialTheme.colorScheme.primary
+                        null
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = account.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (account.isPrimary) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Primary · Sync",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = "${account.username} · ${account.hostLabel}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Switch(
+                                checked = account.enabled,
+                                onCheckedChange = { onSetAccountEnabled(account.id, it) }
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onOpenEditAccount(account) },
+                                modifier = Modifier.heightIn(min = 36.dp)
+                            ) {
+                                Text("Edit")
+                            }
+                            if (!account.isPrimary) {
+                                TextButton(
+                                    onClick = { onSetPrimaryAccount(account.id) }
+                                ) {
+                                    Text("Set Primary")
+                                }
+                            }
+                            TextButton(
+                                onClick = { deletingAccount = account }
+                            ) {
+                                Text("Remove", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
                     }
-                )
+                }
             }
+        }
+
+        Button(
+            onClick = onOpenAddAccount,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (formState.accounts.isEmpty()) "Add WebDAV Account" else "Add Another Account")
         }
 
         HorizontalDivider(
@@ -488,6 +516,7 @@ private fun WebDavSettingsPage(
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
         )
 
+        val primaryName = formState.primaryAccount?.name ?: "Primary account"
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -504,7 +533,7 @@ private fun WebDavSettingsPage(
                     style = MaterialTheme.typography.bodyLarge
                 )
                 Text(
-                    text = "Shares listening progress and speed with Windows using .audiobook-streamer/progress-sync.json.",
+                    text = "Syncs progress for all accounts with Windows via $primaryName (.audiobook-streamer/progress-sync.json).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -519,8 +548,7 @@ private fun WebDavSettingsPage(
             onClick = onSyncNowClick,
             enabled = formState.progressSyncEnabled &&
                 !formState.isSyncingProgress &&
-                formState.username.isNotBlank() &&
-                formState.password.isNotBlank(),
+                formState.hasAnyActiveAccount,
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(if (formState.isSyncingProgress) "Syncing..." else "Sync Progress Now")
@@ -539,6 +567,168 @@ private fun WebDavSettingsPage(
             )
         }
     }
+
+    if (formState.showAccountDialog) {
+        AccountEditorDialog(
+            formState = formState,
+            onAccountNameChange = onAccountNameChange,
+            onBaseUrlChange = onBaseUrlChange,
+            onUsernameChange = onUsernameChange,
+            onPasswordChange = onPasswordChange,
+            onTestConnectionClick = onTestConnectionClick,
+            onSaveClick = onSaveClick,
+            onDismiss = onDismissAccountDialog
+        )
+    }
+
+    deletingAccount?.let { account ->
+        AlertDialog(
+            onDismissRequest = { deletingAccount = null },
+            title = { Text("Remove account?") },
+            text = {
+                Text(
+                    "Remove \"${account.name}\" (${account.username}) from this device? Your files on WebDAV are never deleted.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteAccount(account.id)
+                        deletingAccount = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingAccount = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AccountEditorDialog(
+    formState: SettingsFormState,
+    onAccountNameChange: (String) -> Unit,
+    onBaseUrlChange: (String) -> Unit,
+    onUsernameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onTestConnectionClick: () -> Unit,
+    onSaveClick: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var passwordVisible by remember { mutableStateOf(false) }
+    var showSetupHelp by rememberSaveable { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(if (formState.editingAccountId == null) "Add WebDAV Account" else "Edit WebDAV Account")
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = formState.editingAccountName,
+                    onValueChange = onAccountNameChange,
+                    label = { Text("Account label") },
+                    placeholder = { Text("e.g. Koofr 2") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = formState.baseUrl,
+                    onValueChange = onBaseUrlChange,
+                    label = { Text("WebDAV URL") },
+                    placeholder = { Text("https://app.koofr.net/dav/Koofr/") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = formState.username,
+                    onValueChange = onUsernameChange,
+                    label = { Text("Username or email") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = formState.password,
+                    onValueChange = onPasswordChange,
+                    label = { Text("App password") },
+                    singleLine = true,
+                    visualTransformation = if (passwordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        TextButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Text(if (passwordVisible) "Hide" else "Show")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextButton(
+                    onClick = { showSetupHelp = !showSetupHelp },
+                    modifier = Modifier.align(Alignment.Start)
+                ) {
+                    Text(if (showSetupHelp) "Hide setup tips" else "Koofr / Nextcloud tips")
+                }
+                if (showSetupHelp) {
+                    Text(
+                        text = "Koofr: https://app.koofr.net/dav/Koofr/ with an App Password from Preferences → Password → App passwords.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(
+                    onClick = onTestConnectionClick,
+                    enabled = !formState.isTestingConnection && !formState.isSaving,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (formState.isTestingConnection) "Testing..." else "Test Connection")
+                }
+                val feedback = formState.feedbackMessage
+                if (feedback != null) {
+                    Text(
+                        text = feedback,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (formState.isError) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onSaveClick,
+                enabled = !formState.isSaving && !formState.isTestingConnection
+            ) {
+                Text(if (formState.isSaving) "Saving..." else "Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable

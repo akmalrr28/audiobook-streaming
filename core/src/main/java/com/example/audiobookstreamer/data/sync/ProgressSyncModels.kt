@@ -1,12 +1,16 @@
 package com.example.audiobookstreamer.data.sync
 
+import com.example.audiobookstreamer.data.model.BookIdentity
+import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.player.PlaybackSpeedConfig
 import org.json.JSONObject
 
 /**
- * Per-book listening progress entry stored in `<webdavRoot>/.audiobook-streamer/progress-sync.json`.
- * Keyed by normalized [relativePath] so Android and Windows match the same book regardless of
- * URL host/trailing-slash differences.
+ * Per-book listening progress entry stored in `<primaryWebDavRoot>/.audiobook-streamer/progress-sync.json`.
+ *
+ * Keyed by [BookIdentity.buildSyncKey] (`relativePath` for primary account, `<accountId>::<relativePath>`
+ * for secondary accounts) so Android and Windows match books across all joint accounts without collisions
+ * while remaining 100% backward-compatible with v1 snapshots.
  */
 data class SyncBookEntry(
     val relativePath: String,
@@ -15,8 +19,12 @@ data class SyncBookEntry(
     val durationMs: Long,
     val playbackSpeed: Float,
     val updatedAtMs: Long,
-    val deviceName: String = ""
-)
+    val deviceName: String = "",
+    val accountId: String = WebDavAccount.PRIMARY_ID
+) {
+    val syncKey: String
+        get() = BookIdentity.buildSyncKey(accountId, relativePath)
+}
 
 data class ProgressSyncSnapshot(
     val version: Int = CURRENT_VERSION,
@@ -31,6 +39,9 @@ data class ProgressSyncSnapshot(
         books.toSortedMap(String.CASE_INSENSITIVE_ORDER).forEach { (key, entry) ->
             val item = JSONObject()
             item.put("relativePath", entry.relativePath)
+            if (entry.accountId != WebDavAccount.PRIMARY_ID) {
+                item.put("accountId", entry.accountId)
+            }
             item.put("title", entry.title)
             item.put("positionMs", entry.positionMs.coerceAtLeast(0L))
             item.put("durationMs", entry.durationMs.coerceAtLeast(0L))
@@ -66,9 +77,12 @@ data class ProgressSyncSnapshot(
             while (keys.hasNext()) {
                 val rawKey = keys.next()
                 val obj = booksJson.optJSONObject(rawKey) ?: continue
-                val rel = normalizeRelativePath(obj.optString("relativePath", rawKey))
+                val (keyAccountId, keyRelPath) = BookIdentity.parseSyncKey(rawKey)
+                val accountId = obj.optString("accountId", "").trim().ifEmpty { keyAccountId }
+                val rel = normalizeRelativePath(obj.optString("relativePath", keyRelPath))
                 if (rel.isEmpty()) continue
-                map[rel] = SyncBookEntry(
+                val syncKey = BookIdentity.buildSyncKey(accountId, rel)
+                map[syncKey] = SyncBookEntry(
                     relativePath = rel,
                     title = obj.optString("title", rel.substringAfterLast('/')),
                     positionMs = obj.optLong("positionMs", 0L).coerceAtLeast(0L),
@@ -77,7 +91,8 @@ data class ProgressSyncSnapshot(
                         obj.optDouble("playbackSpeed", PlaybackSpeedConfig.DEFAULT_SPEED.toDouble()).toFloat()
                     ),
                     updatedAtMs = obj.optLong("updatedAtMs", 0L).coerceAtLeast(0L),
-                    deviceName = obj.optString("deviceName", "")
+                    deviceName = obj.optString("deviceName", ""),
+                    accountId = accountId
                 )
             }
             return ProgressSyncSnapshot(version = version, updatedAtMs = updatedAtMs, books = map)
