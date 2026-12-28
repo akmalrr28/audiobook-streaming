@@ -13,6 +13,7 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
@@ -45,9 +46,13 @@ class AudiobookNotificationProvider(
 
     private val appContext = context.applicationContext
     private val powerManager = appContext.getSystemService(PowerManager::class.java)
-    private val defaultProvider = DefaultMediaNotificationProvider(appContext).apply {
-        setSmallIcon(R.drawable.ic_notif_headphones)
-    }
+    private val defaultProvider = DefaultMediaNotificationProvider.Builder(appContext)
+        .setChannelId(CHANNEL_ID)
+        .setChannelName(R.string.notification_channel_playback)
+        .build()
+        .apply {
+            setSmallIcon(R.drawable.ic_notif_headphones)
+        }
 
     private val cacheLock = Any()
     private var cachedCoverPath: String? = null
@@ -89,7 +94,7 @@ class AudiobookNotificationProvider(
         )
         if (seekerWindow.durationMs <= 0L) return
 
-        val currentBookPosMs = player.currentPosition.coerceAtLeast(0L)
+        val currentBookPosMs = uiState.currentPositionMs.coerceAtLeast(0L)
         val elapsedSec = seekerWindow.positionInWindowMs(currentBookPosMs) / 1_000L
         val progressStep = (seekerWindow.fractionForBookPosition(currentBookPosMs) * PROGRESS_MAX)
             .toInt()
@@ -160,8 +165,8 @@ class AudiobookNotificationProvider(
         val title = metadata.title?.toString()?.takeIf { it.isNotBlank() } ?: "Audiobook Streamer"
         val subtitle = metadata.artist?.toString()?.takeIf { it.isNotBlank() } ?: "Audiobook"
         val isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED
-        val canPrev = player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)
-        val canNext = player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT)
+        val canPrev = uiState.hasPreviousChapter
+        val canNext = uiState.hasNextChapter
 
         val skipBackLabel = PlaybackRewindConfig.clampSkipSec(settings.skipBackSeconds).toString()
         val skipForwardLabel = PlaybackRewindConfig.clampSkipSec(settings.skipForwardSeconds).toString()
@@ -175,7 +180,7 @@ class AudiobookNotificationProvider(
             activeChapterIndex = uiState.activeChapterIndex,
             totalDurationMs = uiState.durationMs
         )
-        val currentBookPosMs = player.currentPosition.coerceAtLeast(0L)
+        val currentBookPosMs = uiState.currentPositionMs.coerceAtLeast(0L)
         val chapterElapsedMs = seekerWindow.positionInWindowMs(currentBookPosMs)
         val chapterDurationMs = seekerWindow.durationMs
         val chapterProgressFraction = seekerWindow.fractionForBookPosition(currentBookPosMs)
@@ -185,10 +190,13 @@ class AudiobookNotificationProvider(
         lastPostedProgressStep = progressStep
         lastPostedRealtimeMs = SystemClock.elapsedRealtime()
 
-        val prevIntent = actionFactory.createMediaActionPendingIntent(
+        val prevIntent = actionFactory.createCustomAction(
             mediaSession,
-            Player.COMMAND_SEEK_TO_PREVIOUS
-        )
+            IconCompat.createWithResource(appContext, R.drawable.ic_notif_prev),
+            "Previous chapter",
+            PlaybackCommands.ACTION_PREVIOUS_CHAPTER,
+            Bundle.EMPTY
+        ).actionIntent
         val rewindIntent = actionFactory.createMediaActionPendingIntent(
             mediaSession,
             Player.COMMAND_SEEK_BACK
@@ -201,10 +209,13 @@ class AudiobookNotificationProvider(
             mediaSession,
             Player.COMMAND_SEEK_FORWARD
         )
-        val nextIntent = actionFactory.createMediaActionPendingIntent(
+        val nextIntent = actionFactory.createCustomAction(
             mediaSession,
-            Player.COMMAND_SEEK_TO_NEXT
-        )
+            IconCompat.createWithResource(appContext, R.drawable.ic_notif_next),
+            "Next chapter",
+            PlaybackCommands.ACTION_NEXT_CHAPTER,
+            Bundle.EMPTY
+        ).actionIntent
         val stopIntent = actionFactory.createMediaActionPendingIntent(
             mediaSession,
             Player.COMMAND_STOP

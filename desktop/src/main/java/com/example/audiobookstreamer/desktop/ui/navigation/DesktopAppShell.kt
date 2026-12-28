@@ -51,6 +51,8 @@ import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.storage.BookProgress
+import com.example.audiobookstreamer.data.update.AppUpdateState
+import com.example.audiobookstreamer.data.update.ReleaseInfo
 import com.example.audiobookstreamer.desktop.ui.common.DesktopIcons
 import com.example.audiobookstreamer.desktop.ui.common.handPointer
 import com.example.audiobookstreamer.desktop.ui.library.DesktopLibraryScreen
@@ -59,6 +61,7 @@ import com.example.audiobookstreamer.desktop.ui.player.DesktopPlayerDock
 import com.example.audiobookstreamer.desktop.ui.settings.DesktopSettingsScreen
 import com.example.audiobookstreamer.desktop.ui.theme.DesktopEditorialSerifFontFamily
 import com.example.audiobookstreamer.desktop.ui.theme.tabular
+import com.example.audiobookstreamer.desktop.ui.update.DesktopUpdateDialog
 import com.example.audiobookstreamer.player.PlayerUiState
 import com.example.audiobookstreamer.ui.theme.AppTheme
 
@@ -132,7 +135,16 @@ fun DesktopAppShell(
     onSkipForwardChange: (Int) -> Unit,
     onThemeChange: (AppTheme) -> Unit,
     onProgressSyncChange: (Boolean) -> Unit,
-    onSyncNow: () -> Unit
+    onSyncNow: () -> Unit,
+    updateState: AppUpdateState = AppUpdateState.Idle,
+    currentAppVersion: String = "1.2.0",
+    onCheckForUpdates: () -> Unit = {},
+    onOpenUpdateNotice: () -> Unit = {},
+    onStartUpdateDownload: (ReleaseInfo) -> Unit = {},
+    onCancelUpdateDownload: () -> Unit = {},
+    onInstallUpdateAndExit: (String) -> Unit = {},
+    onSkipUpdateVersion: (ReleaseInfo) -> Unit = {},
+    onDismissUpdateNotice: () -> Unit = {}
 ) {
     val activeCollection = remember(selectedCollectionId, collections) {
         selectedCollectionId?.let { id -> collections.firstOrNull { it.id == id } }
@@ -456,7 +468,13 @@ fun DesktopAppShell(
                             onSkipForwardChange = onSkipForwardChange,
                             onThemeChange = onThemeChange,
                             onProgressSyncChange = onProgressSyncChange,
-                            onSyncNow = onSyncNow
+                            onSyncNow = onSyncNow,
+                            updateState = updateState,
+                            currentAppVersion = currentAppVersion,
+                            onCheckForUpdates = onCheckForUpdates,
+                            onOpenUpdateNotice = onOpenUpdateNotice,
+                            onStartUpdateDownload = onStartUpdateDownload,
+                            onInstallUpdateAndExit = onInstallUpdateAndExit
                         )
                     }
                 }
@@ -553,6 +571,16 @@ fun DesktopAppShell(
             }
         )
     }
+
+    DesktopUpdateDialog(
+        updateState = updateState,
+        currentVersionName = currentAppVersion,
+        onStartDownload = onStartUpdateDownload,
+        onCancelDownload = onCancelUpdateDownload,
+        onInstallAndExit = onInstallUpdateAndExit,
+        onSkipVersion = onSkipUpdateVersion,
+        onDismiss = onDismissUpdateNotice
+    )
 }
 
 @Composable

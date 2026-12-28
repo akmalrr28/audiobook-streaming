@@ -429,6 +429,17 @@ object AppIcons {
         }
     }
 
+    val SystemUpdate: ImageVector by lazy {
+        icon("SystemUpdate") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 16f); lineTo(7f, 11f); lineTo(8.41f, 9.59f); lineTo(11f, 12.17f)
+                verticalLineTo(4f); horizontalLineTo(13f); verticalLineTo(12.17f)
+                lineTo(15.59f, 9.59f); lineTo(17f, 11f); lineTo(12f, 16f); close()
+                moveTo(5f, 18f); horizontalLineTo(19f); verticalLineTo(20f); horizontalLineTo(5f); close()
+            }
+        }
+    }
+
     private inline fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector {
         return ImageVector.Builder(
             name = name,

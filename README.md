@@ -5,7 +5,7 @@ Aplikasi native lintas-perangkat (**Android & Windows Desktop**) untuk streaming
 ## Arsitektur Multi-Module JVM
 
 ```text
-E:\audiobook-streaming\
+audiobook-streaming/
 ├── :core     — Pure Kotlin/JVM shared module (WebDAV client & PROPFIND parser, Lazy MP4 Engine,
 │               progress sync engine, theme tokens, formatters, storage contracts)
 ├── :app      — Android native app (Jetpack Compose Material 3, Media3 ExoPlayer, Room DB,
@@ -30,10 +30,8 @@ E:\audiobook-streaming\
 Installer terbaru untuk **Android (`.apk`)** dan **Windows Desktop (`.msi`)** selalu tersedia di halaman GitHub Releases:
 
 - **Releases terbaru:** https://github.com/akmalrr28/audiobook-streaming/releases/latest
-- **Android:** Unduh `Audiobook-Streamer-v<versi>-android.apk` lalu buka langsung di HP Android untuk memasang atau memperbarui aplikasi.
-- **Windows Desktop (x64):** Unduh `Audiobook-Streamer-v<versi>-windows-x64.msi` lalu jalankan untuk memasang atau in-place upgrade.
-
-> Karena repositori ini bersifat private, pastikan sudah login ke akun GitHub (`akmalrr28`) di browser HP/PC saat mengunduh.
+- **Android:** Unduh `Audiobook-Streamer-v<versi>-android.apk` lalu buka langsung di HP Android untuk memasang aplikasi. Setelah terpasang, pembaruan versi berikutnya otomatis terdeteksi di dalam aplikasi (**Settings → App Updates**) lengkap dengan unduhan langsung & verifikasi SHA-256 tanpa perlu membuka browser.
+- **Windows Desktop (x64):** Unduh `Audiobook-Streamer-v<versi>-windows-x64.msi` lalu jalankan untuk memasang aplikasi. Pembaruan versi berikutnya juga dapat diunduh & dipasang langsung dari dalam aplikasi (**Settings → App Updates**).
 
 ### Cara Menerbitkan Versi Baru (Otomatis via GitHub Actions)
 

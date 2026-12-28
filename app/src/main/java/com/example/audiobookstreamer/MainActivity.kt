@@ -1,15 +1,18 @@
 package com.example.audiobookstreamer
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audiobookstreamer.ui.library.LibraryViewModel
@@ -57,10 +60,12 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private val notificationsEnabledState = mutableStateOf(true)
+
     private val requestNotificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { _ ->
-        // Playback works even if notification permission is denied; system simply hides notifications on Android 13+.
+    ) { granted ->
+        notificationsEnabledState.value = granted || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
     }
 
     private var hasPromptedNotificationPermission = false
@@ -68,22 +73,62 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        refreshNotificationPermissionState()
+        app.appUpdater.checkForUpdatesIfDue()
         setContent {
             val settingsForm by settingsViewModel.formState.collectAsStateWithLifecycle()
+            val updateState by app.appUpdater.state.collectAsStateWithLifecycle()
             AudiobookStreamerTheme(appTheme = settingsForm.appTheme) {
                 AppShell(
                     libraryViewModel = libraryViewModel,
                     playerViewModel = playerViewModel,
                     settingsViewModel = settingsViewModel,
+                    updateState = updateState,
+                    currentAppVersion = app.appUpdater.currentVersionName,
+                    notificationsEnabled = notificationsEnabledState.value,
+                    onCheckForUpdates = { app.appUpdater.checkForUpdates(manual = true) },
+                    onOpenUpdateNotice = app.appUpdater::openAvailableNotice,
+                    onStartUpdateDownload = app.appUpdater::startDownload,
+                    onCancelUpdateDownload = app.appUpdater::cancelDownload,
+                    onInstallUpdate = { apkPath ->
+                        app.appUpdater.launchInstallerOrPermission(this@MainActivity, apkPath)
+                    },
+                    onSkipUpdateVersion = app.appUpdater::skipVersion,
+                    onDismissUpdateNotice = app.appUpdater::dismissNotice,
+                    onOpenNotificationSettings = ::openAppNotificationSettings,
                     onPlaybackInitiated = ::requestNotificationPermissionIfNeeded
                 )
             }
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        refreshNotificationPermissionState()
+        app.appUpdater.refreshInstallPermissionState()
+    }
+
     override fun onStop() {
         playerViewModel.persistProgressNow()
         super.onStop()
+    }
+
+    private fun refreshNotificationPermissionState() {
+        notificationsEnabledState.value = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun openAppNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        startActivity(intent)
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -94,6 +139,7 @@ class MainActivity : ComponentActivity() {
                 this,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
+            notificationsEnabledState.value = granted
             if (!granted) {
                 requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }

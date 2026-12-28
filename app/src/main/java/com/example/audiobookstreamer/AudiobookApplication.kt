@@ -15,6 +15,7 @@ import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
 import com.example.audiobookstreamer.data.progress.ChapterCacheRepository
 import com.example.audiobookstreamer.data.progress.ProgressRepository
+import com.example.audiobookstreamer.data.update.AndroidAppUpdater
 import com.example.audiobookstreamer.data.webdav.WebDavClient
 import com.example.audiobookstreamer.player.MediaCacheManager
 import com.example.audiobookstreamer.player.PlaybackStateStore
@@ -90,6 +91,13 @@ class AudiobookApplication : Application() {
 
     val progressSyncManager by lazy {
         WebDavProgressSyncManager(deviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android")
+    }
+
+    val appUpdater by lazy {
+        AndroidAppUpdater(
+            context = applicationContext,
+            settingsRepository = settingsRepository
+        )
     }
 
     suspend fun syncProgressWithWebDav(

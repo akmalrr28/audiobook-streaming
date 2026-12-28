@@ -55,6 +55,7 @@ class PlaybackSessionManager(
     private val bookCoverRepository: BookCoverRepository? = null,
     private val headerCache: LazyMp4HeaderCache? = null,
     private val onLiveNotificationTick: (force: Boolean) -> Unit = {},
+    private val onMediaControlsChanged: () -> Unit = {},
     private val onSyncPullBeforeLoad: suspend () -> Unit = {},
     private val onSyncPushAfterSave: suspend () -> Unit = {}
 ) {
@@ -79,6 +80,9 @@ class PlaybackSessionManager(
     private var persistedChaptersSignature: List<BookChapter> = emptyList()
     @Volatile
     private var awaitingLazyChaptersForBookId: String? = null
+    private var cachedArtworkBookId: String? = null
+    private var cachedArtworkPath: String? = null
+    private var cachedArtworkBytes: ByteArray? = null
 
     private val transferTracker = NetworkTransferTracker { stats ->
         stateStore.update { it.copy(transferStats = stats) }
@@ -140,15 +144,31 @@ class PlaybackSessionManager(
     )
 
     val sessionPlayer: ChapterAwarePlayer = ChapterAwarePlayer(
-        player = exoPlayer,
-        hasPreviousChapterProvider = { stateStore.current.hasPreviousChapter },
-        hasNextChapterProvider = { stateStore.current.hasNextChapter },
+        wrappedPlayer = exoPlayer,
+        seekerWindowProvider = { resolveCurrentSeekerWindow() },
         onPreviousChapter = { previousChapter() },
         onNextChapter = { nextChapter() },
         onSeekBack = { seekByConfiguredDelta(forward = false) },
         onSeekForward = { seekByConfiguredDelta(forward = true) },
+        onSeekAbsolute = { bookPosMs -> seekTo(bookPosMs) },
         metadataProvider = { buildCurrentMediaMetadata() }
     )
+
+    fun resolveCurrentSeekerWindow(): SeekerWindow {
+        val state = stateStore.current
+        val liveDuration = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+            ?: state.durationMs
+        return ChapterNavigator.resolveSeekerWindow(
+            chapters = state.chapters,
+            activeChapterIndex = state.activeChapterIndex,
+            totalDurationMs = liveDuration
+        )
+    }
+
+    private fun notifyMediaSessionControlsChanged() {
+        sessionPlayer.refreshChapterControls()
+        onMediaControlsChanged()
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -256,7 +276,7 @@ class PlaybackSessionManager(
             if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                 updatePlayerMetrics()
                 persistProgressNow()
-                sessionPlayer.refreshChapterControls()
+                notifyMediaSessionControlsChanged()
                 onLiveNotificationTick(true)
             }
         }
@@ -329,7 +349,8 @@ class PlaybackSessionManager(
                     val newPath = paths[bookId] ?: return@collect
                     if (stateStore.current.activeCoverPath != newPath) {
                         stateStore.update { it.copy(activeCoverPath = newPath) }
-                        sessionPlayer.refreshChapterControls()
+                        refreshCachedArtworkBytes(bookId, newPath)
+                        notifyMediaSessionControlsChanged()
                     }
                 }
             }
@@ -436,7 +457,7 @@ class PlaybackSessionManager(
             lastNotifiedChapterIndex = initialChapterIdx
 
             val initialCoverPath = bookCoverRepository?.getCachedCoverPath(bookId)
-            val initialArtworkBytes = bookCoverRepository?.readCachedCoverBytes(bookId)
+            val initialArtworkBytes = refreshCachedArtworkBytes(bookId, initialCoverPath)
 
             stateStore.set(
                 PlayerUiState(
@@ -477,7 +498,51 @@ class PlaybackSessionManager(
             exoPlayer.setMediaItem(mediaItem, resumeMs)
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
-            sessionPlayer.refreshChapterControls()
+            notifyMediaSessionControlsChanged()
+        }
+    }
+
+    suspend fun buildLastPlayedResumptionSnapshot(): Pair<MediaItem, Long>? {
+        val lastPlayed = progressRepository.observeLastPlayed().first() ?: return null
+        val chapters = chapterCacheRepository.getChapters(lastPlayed.bookId)
+        val resumeMs = ResumePositionCalculator.computeResumePositionMs(
+            savedPositionMs = lastPlayed.positionMs,
+            rewindMs = 0L,
+            durationMs = lastPlayed.durationMs.takeIf { it > 0L }
+        )
+        val activeIdx = if (chapters.isNotEmpty()) {
+            ChapterNavigator.findActiveChapterIndex(chapters, resumeMs)
+        } else {
+            null
+        }
+        val window = ChapterNavigator.resolveSeekerWindow(
+            chapters = chapters,
+            activeChapterIndex = activeIdx,
+            totalDurationMs = lastPlayed.durationMs
+        )
+        val artworkBytes = bookCoverRepository?.readCachedCoverBytes(lastPlayed.bookId)
+        val metadataBuilder = MediaMetadata.Builder()
+            .setTitle(BookTitleFormatter.format(lastPlayed.title))
+            .setArtist(activeIdx?.let { chapters.getOrNull(it)?.title } ?: "Audiobook")
+        if (artworkBytes != null) {
+            metadataBuilder.setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        }
+        val mediaItem = MediaItem.Builder()
+            .setMediaId(lastPlayed.bookId)
+            .setMediaMetadata(metadataBuilder.build())
+            .build()
+        val startPosMs = ChapterTimelineMapper.toNotificationPositionMs(resumeMs, window)
+        return mediaItem to startPosMs
+    }
+
+    fun resumeLastPlayedFromSystem() {
+        scope.launch {
+            val lastPlayed = progressRepository.observeLastPlayed().first() ?: return@launch
+            loadBook(
+                filePath = lastPlayed.bookId,
+                displayNameOverride = lastPlayed.title,
+                relativePathOverride = lastPlayed.relativePath.takeIf { it.isNotBlank() }
+            )
         }
     }
 
@@ -525,8 +590,11 @@ class PlaybackSessionManager(
         persistedChaptersSignature = emptyList()
         awaitingLazyChaptersForBookId = null
         transferTracker.reset()
+        cachedArtworkBookId = null
+        cachedArtworkPath = null
+        cachedArtworkBytes = null
         stateStore.set(PlayerUiState())
-        sessionPlayer.refreshChapterControls()
+        notifyMediaSessionControlsChanged()
     }
 
     fun clearCacheSafely() {
@@ -685,16 +753,10 @@ class PlaybackSessionManager(
                 activeChapterIndex = activeIdx
             )
         }
-        sessionPlayer.refreshChapterControls()
+        notifyMediaSessionControlsChanged()
     }
 
-    private fun seekByConfiguredDelta(forward: Boolean) {
-        val settings = settingsProvider()
-        val deltaMs = if (forward) {
-            PlaybackRewindConfig.clampSkipSec(settings.skipForwardSeconds) * 1_000L
-        } else {
-            -(PlaybackRewindConfig.clampSkipSec(settings.skipBackSeconds) * 1_000L)
-        }
+    fun seekByDelta(deltaMs: Long) {
         val currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
         val duration = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
             ?: stateStore.current.durationMs
@@ -705,20 +767,25 @@ class PlaybackSessionManager(
             chapters = stateStore.current.chapters
         )
         if (kotlin.math.abs(target - currentPos) < 50L) return
-        exoPlayer.seekTo(target)
+        seekTo(target)
+    }
+
+    fun seekByConfiguredDelta(forward: Boolean) {
+        val settings = settingsProvider()
+        val deltaMs = if (forward) {
+            PlaybackRewindConfig.clampSkipSec(settings.skipForwardSeconds) * 1_000L
+        } else {
+            -(PlaybackRewindConfig.clampSkipSec(settings.skipBackSeconds) * 1_000L)
+        }
+        seekByDelta(deltaMs)
     }
 
     private fun startPositionTicker() {
         if (positionTickerJob?.isActive == true) return
         positionTickerJob = scope.launch {
-            var tickCount = 0
             while (isActive) {
                 updatePlayerMetrics()
                 onLiveNotificationTick(false)
-                tickCount++
-                if (tickCount % 10 == 0) {
-                    sessionPlayer.refreshChapterControls()
-                }
                 delay(POSITION_POLL_INTERVAL_MS)
             }
         }
@@ -776,7 +843,7 @@ class PlaybackSessionManager(
             )
         }
         if (chapterChanged) {
-            sessionPlayer.refreshChapterControls()
+            notifyMediaSessionControlsChanged()
         }
     }
 
@@ -794,8 +861,19 @@ class PlaybackSessionManager(
             )
         }
         if (chapterChanged) {
-            sessionPlayer.refreshChapterControls()
+            notifyMediaSessionControlsChanged()
         }
+    }
+
+    private fun refreshCachedArtworkBytes(bookId: String, coverPath: String?): ByteArray? {
+        if (bookId == cachedArtworkBookId && coverPath == cachedArtworkPath && cachedArtworkBytes != null) {
+            return cachedArtworkBytes
+        }
+        val bytes = bookCoverRepository?.readCachedCoverBytes(bookId)
+        cachedArtworkBookId = bookId
+        cachedArtworkPath = coverPath
+        cachedArtworkBytes = bytes
+        return bytes
     }
 
     private fun buildCurrentMediaMetadata(): MediaMetadata? {
@@ -807,7 +885,11 @@ class PlaybackSessionManager(
             .setArtist(chapterTitle ?: "Audiobook")
         val bookId = activeBookId
         if (bookId != null) {
-            val artworkBytes = bookCoverRepository?.readCachedCoverBytes(bookId)
+            val artworkBytes = if (bookId == cachedArtworkBookId && snapshot.activeCoverPath == cachedArtworkPath) {
+                cachedArtworkBytes
+            } else {
+                refreshCachedArtworkBytes(bookId, snapshot.activeCoverPath)
+            }
             if (artworkBytes != null) {
                 builder.setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
             }

@@ -33,6 +33,17 @@ dependencies {
     testImplementation(libs.org.json)
 }
 
+val resolvedDesktopVersion = providers.gradleProperty("appVersionName").orElse("1.2.0").get()
+
+tasks.named<ProcessResources>("processResources") {
+    val versionProp = resolvedDesktopVersion
+    inputs.property("appVersionName", versionProp)
+    doLast {
+        val target = destinationDir.resolve("version.properties")
+        target.writeText("appVersionName=$versionProp\n")
+    }
+}
+
 compose.desktop {
     application {
         mainClass = "com.example.audiobookstreamer.desktop.MainKt"
@@ -45,7 +56,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             packageName = "Audiobook Streamer"
-            packageVersion = providers.gradleProperty("appVersionName").orElse("1.1.3").get()
+            packageVersion = resolvedDesktopVersion
             description = "DRM-free WebDAV Audiobook Streaming Player"
             vendor = "Audiobook Streamer"
 

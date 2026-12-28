@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.audiobookstreamer.data.crypto.KeystoreCryptoManager
@@ -227,6 +228,26 @@ class SettingsRepository(
         }
     }
 
+    suspend fun getSkippedUpdateVersion(): String {
+        return dataStore.data.first()[KEY_SKIPPED_UPDATE_VERSION].orEmpty()
+    }
+
+    suspend fun saveSkippedUpdateVersion(versionName: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SKIPPED_UPDATE_VERSION] = versionName.trim()
+        }
+    }
+
+    suspend fun getLastUpdateCheckMs(): Long {
+        return dataStore.data.first()[KEY_LAST_UPDATE_CHECK_MS] ?: 0L
+    }
+
+    suspend fun saveLastUpdateCheckMs(timestampMs: Long) {
+        dataStore.edit { prefs ->
+            prefs[KEY_LAST_UPDATE_CHECK_MS] = timestampMs
+        }
+    }
+
     private companion object {
         val KEY_BASE_URL = stringPreferencesKey("webdav_base_url")
         val KEY_USERNAME = stringPreferencesKey("webdav_username")
@@ -240,5 +261,7 @@ class SettingsRepository(
         val KEY_SKIP_FORWARD_SECONDS = intPreferencesKey("skip_forward_seconds")
         val KEY_APP_THEME = stringPreferencesKey("app_theme")
         val KEY_PROGRESS_SYNC_ENABLED = booleanPreferencesKey("progress_sync_enabled")
+        val KEY_SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
+        val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
     }
 }

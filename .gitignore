@@ -22,3 +22,8 @@ __pycache__/
 *.pyc
 /Voice/
 /desktop/native/
+/.impeccable/
+/PRODUCT.md
+/DESIGN.md
+/audiobook_app_pipeline_id.md
+/HANDOFF.md

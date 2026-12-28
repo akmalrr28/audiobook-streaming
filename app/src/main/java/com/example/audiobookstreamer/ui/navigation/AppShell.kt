@@ -52,6 +52,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.audiobookstreamer.data.update.AppUpdateState
+import com.example.audiobookstreamer.data.update.ReleaseInfo
 import com.example.audiobookstreamer.player.PlaybackPositionHelper
 import com.example.audiobookstreamer.ui.common.AppIcons
 import com.example.audiobookstreamer.ui.library.AddToCollectionSheet
@@ -68,6 +70,7 @@ import com.example.audiobookstreamer.ui.settings.SettingsSection
 import com.example.audiobookstreamer.ui.settings.SettingsViewModel
 import com.example.audiobookstreamer.ui.theme.UiSansFontFamily
 import com.example.audiobookstreamer.ui.theme.tabular
+import com.example.audiobookstreamer.ui.update.AppUpdateSheet
 
 private enum class AppTab(val label: String) {
     LIBRARY("Library"),
@@ -95,6 +98,17 @@ fun AppShell(
     libraryViewModel: LibraryViewModel,
     playerViewModel: PlayerViewModel,
     settingsViewModel: SettingsViewModel,
+    updateState: AppUpdateState = AppUpdateState.Idle,
+    currentAppVersion: String = "1.2.0",
+    notificationsEnabled: Boolean = true,
+    onCheckForUpdates: () -> Unit = {},
+    onOpenUpdateNotice: () -> Unit = {},
+    onStartUpdateDownload: (ReleaseInfo) -> Unit = {},
+    onCancelUpdateDownload: () -> Unit = {},
+    onInstallUpdate: (String) -> Unit = {},
+    onSkipUpdateVersion: (ReleaseInfo) -> Unit = {},
+    onDismissUpdateNotice: () -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
     onPlaybackInitiated: () -> Unit = {}
 ) {
     var activeTab by rememberSaveable { mutableStateOf(AppTab.LIBRARY) }
@@ -102,6 +116,17 @@ fun AppShell(
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showCreateCollectionDialog by remember { mutableStateOf(false) }
     var showAddToCollectionSheet by remember { mutableStateOf(false) }
+    var autoLaunchedInstallerPath by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(updateState) {
+        if (updateState is AppUpdateState.ReadyToInstall &&
+            !updateState.needsInstallPermission &&
+            autoLaunchedInstallerPath != updateState.installerPath
+        ) {
+            autoLaunchedInstallerPath = updateState.installerPath
+            onInstallUpdate(updateState.installerPath)
+        }
+    }
 
     val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
     val settingsForm by settingsViewModel.formState.collectAsStateWithLifecycle()
@@ -278,10 +303,11 @@ fun AppShell(
                     )
                 }
             ) { innerPadding ->
+                val navBarBottom = innerPadding.calculateBottomPadding()
                 val floatingBottomPadding = when {
-                    useRail -> 24.dp
-                    showMiniPlayer -> 180.dp
-                    else -> 96.dp
+                    useRail -> 24.dp + navBarBottom
+                    showMiniPlayer -> 180.dp + navBarBottom
+                    else -> 96.dp + navBarBottom
                 }
                 Box(
                     modifier = Modifier
@@ -386,6 +412,14 @@ fun AppShell(
                                     },
                                     onProgressSyncChange = settingsViewModel::onProgressSyncChange,
                                     onSyncNowClick = settingsViewModel::syncProgressNow,
+                                    updateState = updateState,
+                                    currentAppVersion = currentAppVersion,
+                                    notificationsEnabled = notificationsEnabled,
+                                    onCheckForUpdates = onCheckForUpdates,
+                                    onOpenUpdateNotice = onOpenUpdateNotice,
+                                    onStartUpdateDownload = onStartUpdateDownload,
+                                    onInstallUpdate = onInstallUpdate,
+                                    onOpenNotificationSettings = onOpenNotificationSettings,
                                     bottomContentPadding = floatingBottomPadding,
                                     modifier = contentModifier
                                 )
@@ -566,5 +600,15 @@ fun AppShell(
                 onDismiss = { showAddToCollectionSheet = false }
             )
         }
+
+        AppUpdateSheet(
+            updateState = updateState,
+            currentVersionName = currentAppVersion,
+            onStartDownload = onStartUpdateDownload,
+            onCancelDownload = onCancelUpdateDownload,
+            onInstallNow = onInstallUpdate,
+            onSkipVersion = onSkipUpdateVersion,
+            onDismiss = onDismissUpdateNotice
+        )
     }
 }

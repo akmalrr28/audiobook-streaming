@@ -60,6 +60,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.data.model.WebDavAccount
+import com.example.audiobookstreamer.data.update.AppUpdateState
+import com.example.audiobookstreamer.data.update.ReleaseInfo
 import com.example.audiobookstreamer.player.CacheConfig
 import com.example.audiobookstreamer.player.PlaybackRewindConfig
 import com.example.audiobookstreamer.ui.common.AppIcons
@@ -76,7 +78,8 @@ enum class SettingsSection(val title: String) {
     WEBDAV("WebDAV Accounts"),
     APPEARANCE("Appearance"),
     PLAYBACK("Playback"),
-    STORAGE("Storage & Cache")
+    STORAGE("Storage & Cache"),
+    UPDATES("App Updates")
 }
 
 /**
@@ -113,6 +116,14 @@ fun SettingsScreen(
     onClearCacheClick: () -> Unit,
     onProgressSyncChange: (Boolean) -> Unit = {},
     onSyncNowClick: () -> Unit = {},
+    updateState: AppUpdateState = AppUpdateState.Idle,
+    currentAppVersion: String = "1.2.0",
+    notificationsEnabled: Boolean = true,
+    onCheckForUpdates: () -> Unit = {},
+    onOpenUpdateNotice: () -> Unit = {},
+    onStartUpdateDownload: (ReleaseInfo) -> Unit = {},
+    onInstallUpdate: (String) -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
     bottomContentPadding: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
@@ -141,6 +152,10 @@ fun SettingsScreen(
         when (section) {
             null -> SettingsHub(
                 formState = formState,
+                updateState = updateState,
+                currentAppVersion = currentAppVersion,
+                notificationsEnabled = notificationsEnabled,
+                onOpenNotificationSettings = onOpenNotificationSettings,
                 bottomContentPadding = bottomContentPadding,
                 onSelectSection = onSelectSection
             )
@@ -185,6 +200,15 @@ fun SettingsScreen(
                 onWifiPreloadChange = onWifiPreloadChange,
                 onClearCacheClick = onClearCacheClick
             )
+            SettingsSection.UPDATES -> UpdatesSettingsPage(
+                updateState = updateState,
+                currentAppVersion = currentAppVersion,
+                bottomContentPadding = bottomContentPadding,
+                onCheckForUpdates = onCheckForUpdates,
+                onOpenUpdateNotice = onOpenUpdateNotice,
+                onStartUpdateDownload = onStartUpdateDownload,
+                onInstallUpdate = onInstallUpdate
+            )
         }
     }
 }
@@ -192,6 +216,10 @@ fun SettingsScreen(
 @Composable
 private fun SettingsHub(
     formState: SettingsFormState,
+    updateState: AppUpdateState,
+    currentAppVersion: String,
+    notificationsEnabled: Boolean,
+    onOpenNotificationSettings: () -> Unit,
     bottomContentPadding: Dp,
     onSelectSection: (SettingsSection) -> Unit
 ) {
@@ -269,6 +297,37 @@ private fun SettingsHub(
             tabularSummary = true,
             onClick = { onSelectSection(SettingsSection.STORAGE) }
         )
+        SettingsHubDivider()
+
+        val (updatesSummary, highlightUpdate) = when (updateState) {
+            is AppUpdateState.Available -> "v${updateState.release.versionName} available" to true
+            is AppUpdateState.Downloading -> "Downloading v${updateState.release.versionName}..." to true
+            is AppUpdateState.Verifying -> "Verifying update..." to true
+            is AppUpdateState.ReadyToInstall -> "v${updateState.release.versionName} ready to install" to true
+            is AppUpdateState.Checking -> "Checking for updates..." to false
+            is AppUpdateState.UpToDate -> "v$currentAppVersion · Up to date" to false
+            is AppUpdateState.Error -> "v$currentAppVersion · Check failed" to false
+            AppUpdateState.Idle -> "v$currentAppVersion · GitHub Releases" to false
+        }
+        SettingsMenuRow(
+            icon = AppIcons.SystemUpdate,
+            title = SettingsSection.UPDATES.title,
+            summary = updatesSummary,
+            highlightSummary = highlightUpdate,
+            tabularSummary = true,
+            onClick = { onSelectSection(SettingsSection.UPDATES) }
+        )
+
+        if (!notificationsEnabled) {
+            SettingsHubDivider()
+            SettingsMenuRow(
+                icon = AppIcons.Headphones,
+                title = "Playback notifications",
+                summary = "Off in Android settings · Tap to enable",
+                highlightSummary = true,
+                onClick = onOpenNotificationSettings
+            )
+        }
     }
 }
 
@@ -1228,6 +1287,154 @@ private fun SliderSettingBlock(
             style = MaterialTheme.typography.bodySmall.tabular(),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun UpdatesSettingsPage(
+    updateState: AppUpdateState,
+    currentAppVersion: String,
+    bottomContentPadding: Dp,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateNotice: () -> Unit,
+    onStartUpdateDownload: (ReleaseInfo) -> Unit,
+    onInstallUpdate: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .padding(bottom = bottomContentPadding),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "Installed version",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Audiobook Streamer v$currentAppVersion",
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontWeight = FontWeight.Medium
+                ).tabular(),
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = "Checks official GitHub Releases and downloads verified APK updates directly inside the app.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        )
+
+        when (updateState) {
+            is AppUpdateState.Checking -> {
+                Text(
+                    text = "Checking GitHub Releases...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            is AppUpdateState.UpToDate -> {
+                Text(
+                    text = "You're on the latest version (v$currentAppVersion).",
+                    style = MaterialTheme.typography.bodyMedium.tabular(),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            is AppUpdateState.Available -> {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Version v${updateState.release.versionName} is available (${FileSizeFormatter.format(updateState.release.assetSizeBytes)}).",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Medium
+                        ).tabular(),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (updateState.release.notes.isNotBlank()) {
+                        Text(
+                            text = updateState.release.notes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = { onStartUpdateDownload(updateState.release) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Download & update")
+                        }
+                        OutlinedButton(onClick = onOpenUpdateNotice) {
+                            Text("Details")
+                        }
+                    }
+                }
+            }
+            is AppUpdateState.Downloading -> {
+                val percent = (updateState.progressFraction * 100f).toInt().coerceIn(0, 100)
+                Text(
+                    text = "Downloading v${updateState.release.versionName} ($percent%)...",
+                    style = MaterialTheme.typography.bodyMedium.tabular(),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            is AppUpdateState.Verifying -> {
+                Text(
+                    text = "Verifying SHA-256 checksum for v${updateState.release.versionName}...",
+                    style = MaterialTheme.typography.bodyMedium.tabular(),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            is AppUpdateState.ReadyToInstall -> {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "v${updateState.release.versionName} is downloaded and verified.",
+                        style = MaterialTheme.typography.bodyMedium.tabular(),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Button(
+                        onClick = { onInstallUpdate(updateState.installerPath) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (updateState.needsInstallPermission) "Allow & install" else "Install now")
+                    }
+                }
+            }
+            is AppUpdateState.Error -> {
+                Text(
+                    text = updateState.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            AppUpdateState.Idle -> {
+                Text(
+                    text = "Automatic checks run on launch every 12 hours.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        OutlinedButton(
+            onClick = onCheckForUpdates,
+            enabled = updateState !is AppUpdateState.Checking &&
+                updateState !is AppUpdateState.Downloading &&
+                updateState !is AppUpdateState.Verifying,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (updateState is AppUpdateState.Checking) "Checking..." else "Check for updates")
+        }
     }
 }
 

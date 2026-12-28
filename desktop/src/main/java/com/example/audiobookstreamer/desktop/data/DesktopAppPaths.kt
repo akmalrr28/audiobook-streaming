@@ -16,12 +16,15 @@ class DesktopAppPaths(
     val audioCacheDir: File get() = File(File(rootDir, "cache"), "audio")
     val mp4HeadersDir: File get() = File(rootDir, "mp4_headers")
     val bookCoversDir: File get() = File(rootDir, "book_covers")
+    val updatesDir: File get() = File(rootDir, "updates")
+    val updateMetaFile: File get() = File(rootDir, "update_meta.json")
 
     fun ensureDirectories() {
         rootDir.mkdirs()
         audioCacheDir.mkdirs()
         mp4HeadersDir.mkdirs()
         bookCoversDir.mkdirs()
+        updatesDir.mkdirs()
     }
 
     companion object {

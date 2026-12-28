@@ -126,6 +126,11 @@ fun main() {
     val volumePercent by container.playbackController.volumePercent.collectAsState()
     val isMuted by container.playbackController.isMuted.collectAsState()
     val syncState by container.progressSyncManager.state.collectAsState()
+    val updateState by container.appUpdater.state.collectAsState()
+
+    LaunchedEffect(container) {
+        container.appUpdater.checkForUpdatesIfDue()
+    }
 
     var destination by remember { mutableStateOf(DesktopDestination.LIBRARY) }
     var selectedCollectionId by remember { mutableStateOf<Long?>(null) }
@@ -485,7 +490,20 @@ fun main() {
                 },
                 onSyncNow = {
                     scope.launch { container.syncProgressWithWebDav(pushIfDirty = true, forcePull = true) }
-                }
+                },
+                updateState = updateState,
+                currentAppVersion = container.appUpdater.currentVersionName,
+                onCheckForUpdates = { container.appUpdater.checkForUpdates(manual = true) },
+                onOpenUpdateNotice = container.appUpdater::openAvailableNotice,
+                onStartUpdateDownload = container.appUpdater::startDownload,
+                onCancelUpdateDownload = container.appUpdater::cancelDownload,
+                onInstallUpdateAndExit = { msiPath ->
+                    container.appUpdater.launchMsiInstallerAndExit(msiPath) {
+                        shutdownAndExit()
+                    }
+                },
+                onSkipUpdateVersion = container.appUpdater::skipVersion,
+                onDismissUpdateNotice = container.appUpdater::dismissNotice
             )
         }
     }

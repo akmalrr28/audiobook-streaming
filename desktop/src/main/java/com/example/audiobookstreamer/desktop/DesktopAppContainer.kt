@@ -19,6 +19,7 @@ import com.example.audiobookstreamer.desktop.player.MpvAudioEngine
 import com.example.audiobookstreamer.desktop.streaming.DesktopBookCoverRepository
 import com.example.audiobookstreamer.desktop.streaming.DesktopDiskRangeCache
 import com.example.audiobookstreamer.desktop.streaming.LocalWebDavRangeProxy
+import com.example.audiobookstreamer.desktop.update.DesktopAppUpdater
 import com.example.audiobookstreamer.player.PlaybackStateStore
 import com.example.audiobookstreamer.player.PlaybackStatus
 import com.example.audiobookstreamer.player.lazymp4.LazyMp4HeaderCache
@@ -57,6 +58,8 @@ class DesktopAppContainer(
     val progressSyncManager = WebDavProgressSyncManager(
         deviceName = runCatching { InetAddress.getLocalHost().hostName }.getOrDefault("Windows-PC")
     )
+
+    val appUpdater = DesktopAppUpdater(paths = paths)
 
     val latestSettings: WebDavSettings
         get() = settingsRepository.currentSettingsSnapshot
@@ -121,6 +124,7 @@ class DesktopAppContainer(
     override fun close() {
         // Close local proxy FIRST so any loopback socket held by libmpv breaks immediately
         // instead of stalling mpv_terminate_destroy().
+        runCatching { appUpdater.close() }
         runCatching { localProxy.close() }
         runCatching { playbackController.close() }
         runCatching { database.close() }

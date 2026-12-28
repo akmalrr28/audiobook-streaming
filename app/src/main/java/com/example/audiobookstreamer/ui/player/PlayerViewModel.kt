@@ -139,24 +139,20 @@ class PlayerViewModel(
 
     fun skipBy(deltaMs: Long) {
         withController { controller ->
-            val currentPos = controller.currentPosition.coerceAtLeast(0L)
-            val duration = controller.duration.takeIf { it != C.TIME_UNSET && it > 0L }
-                ?: playerState.value.durationMs
-            val target = PlaybackPositionHelper.computeSkipTargetMs(
-                currentPositionMs = currentPos,
-                deltaMs = deltaMs,
-                durationMs = duration,
-                chapters = playerState.value.chapters
+            controller.sendCustomCommand(
+                PlaybackCommands.COMMAND_SKIP_BY,
+                PlaybackCommands.buildSkipByArgs(deltaMs)
             )
-            if (kotlin.math.abs(target - currentPos) < 50L) return@withController
-            controller.seekTo(target)
         }
     }
 
     fun togglePlayPause() {
         withController { controller ->
             if (controller.playbackState == Player.STATE_ENDED) {
-                controller.seekTo(0L)
+                controller.sendCustomCommand(
+                    PlaybackCommands.COMMAND_SEEK_ABSOLUTE,
+                    PlaybackCommands.buildSeekAbsoluteArgs(0L)
+                )
                 controller.playWhenReady = true
             } else if (controller.isPlaying) {
                 controller.pause()
@@ -168,13 +164,16 @@ class PlayerViewModel(
 
     fun seekTo(positionMs: Long) {
         withController { controller ->
-            val duration = controller.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+            val duration = playerState.value.durationMs.takeIf { it > 0L }
             val clamped = if (duration != null) {
                 positionMs.coerceIn(0L, duration)
             } else {
                 positionMs.coerceAtLeast(0L)
             }
-            controller.seekTo(clamped)
+            controller.sendCustomCommand(
+                PlaybackCommands.COMMAND_SEEK_ABSOLUTE,
+                PlaybackCommands.buildSeekAbsoluteArgs(clamped)
+            )
         }
     }
 

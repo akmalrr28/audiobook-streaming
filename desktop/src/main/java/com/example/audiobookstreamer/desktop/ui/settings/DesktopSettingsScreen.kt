@@ -51,6 +51,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavSettings
+import com.example.audiobookstreamer.data.update.AppUpdateState
+import com.example.audiobookstreamer.data.update.ReleaseInfo
 import com.example.audiobookstreamer.desktop.ui.common.DesktopThinSlider
 import com.example.audiobookstreamer.desktop.ui.common.desktopScrollbarStyle
 import com.example.audiobookstreamer.desktop.ui.common.handPointer
@@ -83,6 +85,12 @@ fun DesktopSettingsScreen(
     onThemeChange: (AppTheme) -> Unit,
     onProgressSyncChange: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
+    updateState: AppUpdateState = AppUpdateState.Idle,
+    currentAppVersion: String = "1.2.0",
+    onCheckForUpdates: () -> Unit = {},
+    onOpenUpdateNotice: () -> Unit = {},
+    onStartUpdateDownload: (ReleaseInfo) -> Unit = {},
+    onInstallUpdateAndExit: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var cacheSliderMb by remember(settings.maxCacheSizeMb) { mutableFloatStateOf(settings.maxCacheSizeMb.toFloat()) }
@@ -410,6 +418,87 @@ fun DesktopSettingsScreen(
                     steps = ((CacheConfig.MAX_CACHE_MB - CacheConfig.MIN_CACHE_MB) / CacheConfig.CACHE_STEP_MB) - 1,
                     modifier = Modifier.fillMaxWidth().height(26.dp)
                 )
+            }
+
+            // 6. App Updates
+            SettingsSectionCard(
+                title = "App Updates",
+                subtitle = "Check official GitHub Releases and download verified Windows MSI updates directly in-app."
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Installed: v$currentAppVersion",
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontWeight = FontWeight.Medium
+                            ).tabular()
+                        )
+                        val statusLine = when (updateState) {
+                            is AppUpdateState.Checking -> "Checking GitHub Releases..."
+                            is AppUpdateState.UpToDate -> "You're on the latest version."
+                            is AppUpdateState.Available -> "Version v${updateState.release.versionName} is available (${FileSizeFormatter.format(updateState.release.assetSizeBytes)})."
+                            is AppUpdateState.Downloading -> {
+                                val pct = (updateState.progressFraction * 100f).toInt().coerceIn(0, 100)
+                                "Downloading v${updateState.release.versionName} ($pct%)..."
+                            }
+                            is AppUpdateState.Verifying -> "Verifying SHA-256 checksum..."
+                            is AppUpdateState.ReadyToInstall -> "v${updateState.release.versionName} is verified and ready to install."
+                            is AppUpdateState.Error -> updateState.message
+                            AppUpdateState.Idle -> "Checks automatically on launch every 12 hours."
+                        }
+                        Text(
+                            text = statusLine,
+                            style = MaterialTheme.typography.bodySmall.tabular(),
+                            color = when (updateState) {
+                                is AppUpdateState.Error -> MaterialTheme.colorScheme.error
+                                is AppUpdateState.Available,
+                                is AppUpdateState.ReadyToInstall -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        when (updateState) {
+                            is AppUpdateState.Available -> {
+                                Button(
+                                    onClick = { onStartUpdateDownload(updateState.release) },
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Download & Update")
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenUpdateNotice,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Details")
+                                }
+                            }
+                            is AppUpdateState.ReadyToInstall -> {
+                                Button(
+                                    onClick = { onInstallUpdateAndExit(updateState.installerPath) },
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Install & Restart")
+                                }
+                            }
+                            else -> Unit
+                        }
+                        OutlinedButton(
+                            onClick = onCheckForUpdates,
+                            enabled = updateState !is AppUpdateState.Checking &&
+                                updateState !is AppUpdateState.Downloading &&
+                                updateState !is AppUpdateState.Verifying,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(if (updateState is AppUpdateState.Checking) "Checking..." else "Check for Updates")
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(12.dp))
         }
