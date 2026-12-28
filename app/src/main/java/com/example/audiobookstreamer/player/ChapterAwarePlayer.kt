@@ -40,17 +40,21 @@ internal object ChapterTimelineMapper {
 }
 
 /**
- * Wraps ExoPlayer so Android 13–16 system notifications, lock screens, and media controls expose:
+ * Wraps ExoPlayer so Android 13–16 system notifications, Control Center, Output Switcher,
+ * OEM Floating Island / Live Alerts, lock screens, and Bluetooth media controls expose:
  * - **Chapter-scoped duration, position, and scrubbing** matching the in-app Now Playing timeline
  *   (falling back cleanly to total book duration when a book has no embedded chapters).
- * - **Clean primary media slots** so [AudiobookPlaybackService] can place Quick Rewind (`-15s`)
- *   and Quick Forward (`+30s`) in the primary compact/lock-screen slots and Previous/Next Chapter
- *   in the secondary expanded slots via `MediaSession.setMediaButtonPreferences(...)`.
+ * - **Standard Previous / Next Chapter actions** (`ACTION_SKIP_TO_PREVIOUS` / `ACTION_SKIP_TO_NEXT`)
+ *   so compact 3-button OS surfaces (Control Center, Output Switcher, Floating Island) have active
+ *   Prev/Next Chapter controls, while the full Notification Shade adds Quick Rewind & Quick Forward
+ *   via `MediaSession.setMediaButtonPreferences(...)` for a complete 5-button layout.
  */
 @OptIn(UnstableApi::class)
 class ChapterAwarePlayer(
     private val wrappedPlayer: Player,
     private val seekerWindowProvider: () -> SeekerWindow,
+    private val hasPreviousChapterProvider: () -> Boolean,
+    private val hasNextChapterProvider: () -> Boolean,
     private val onPreviousChapter: () -> Unit,
     private val onNextChapter: () -> Unit,
     private val onSeekBack: () -> Unit = {},
@@ -68,13 +72,20 @@ class ChapterAwarePlayer(
         val commandsBuilder = state.availableCommands.buildUpon()
             .add(COMMAND_SEEK_BACK)
             .add(COMMAND_SEEK_FORWARD)
-            // Keep skip-previous/next out of standard player commands so Android 13–16 SystemUI
-            // does not hijack the primary back/forward slots away from Quick Rewind & Forward.
-            // Chapter navigation is exposed via secondary mediaButtonPreferences + Bluetooth keys.
-            .remove(COMMAND_SEEK_TO_PREVIOUS)
-            .remove(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-            .remove(COMMAND_SEEK_TO_NEXT)
-            .remove(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+        if (hasPreviousChapterProvider()) {
+            commandsBuilder.add(COMMAND_SEEK_TO_PREVIOUS)
+            commandsBuilder.add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+        } else {
+            commandsBuilder.remove(COMMAND_SEEK_TO_PREVIOUS)
+            commandsBuilder.remove(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+        }
+        if (hasNextChapterProvider()) {
+            commandsBuilder.add(COMMAND_SEEK_TO_NEXT)
+            commandsBuilder.add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+        } else {
+            commandsBuilder.remove(COMMAND_SEEK_TO_NEXT)
+            commandsBuilder.remove(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+        }
 
         val window = seekerWindowProvider()
         val isChapterScoped = window.isChapterScoped && window.durationMs > 0L

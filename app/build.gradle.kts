@@ -14,7 +14,7 @@ fun computeVersionCode(versionName: String): Int {
     return major * 10000 + minor * 100 + patch
 }
 
-val resolvedVersionName = providers.gradleProperty("appVersionName").orElse("1.2.0").get()
+val resolvedVersionName = providers.gradleProperty("appVersionName").orElse("1.2.1").get()
 val resolvedVersionCode = providers.gradleProperty("appVersionCode")
     .map { it.toInt() }
     .orElse(computeVersionCode(resolvedVersionName))

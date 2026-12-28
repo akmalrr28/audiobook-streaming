@@ -58,4 +58,19 @@ class ChapterTimelineMapperTest {
         assertEquals(CommandButton.ICON_SKIP_FORWARD_30, NotificationMediaButtonBuilder.resolveForwardIcon(30))
         assertEquals(CommandButton.ICON_SKIP_FORWARD, NotificationMediaButtonBuilder.resolveForwardIcon(45))
     }
+
+    @Test
+    fun notificationButtonsProvideSecondaryRewindAndForwardWithoutDuplicatingChapterSkip() {
+        val specs = NotificationMediaButtonBuilder.describeButtons(
+            skipBackSeconds = 15,
+            skipForwardSeconds = 30
+        )
+        assertEquals(2, specs.size)
+        assertEquals(PlaybackCommands.ACTION_SEEK_BACK, specs[0].customAction)
+        assertEquals(CommandButton.SLOT_BACK_SECONDARY, specs[0].primarySlot)
+        assertEquals(CommandButton.ICON_SKIP_BACK_15, specs[0].iconConstant)
+        assertEquals(PlaybackCommands.ACTION_SEEK_FORWARD, specs[1].customAction)
+        assertEquals(CommandButton.SLOT_FORWARD_SECONDARY, specs[1].primarySlot)
+        assertEquals(CommandButton.ICON_SKIP_FORWARD_30, specs[1].iconConstant)
+    }
 }

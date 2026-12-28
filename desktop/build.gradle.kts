@@ -33,7 +33,7 @@ dependencies {
     testImplementation(libs.org.json)
 }
 
-val resolvedDesktopVersion = providers.gradleProperty("appVersionName").orElse("1.2.0").get()
+val resolvedDesktopVersion = providers.gradleProperty("appVersionName").orElse("1.2.1").get()
 
 tasks.named<ProcessResources>("processResources") {
     val versionProp = resolvedDesktopVersion

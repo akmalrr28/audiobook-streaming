@@ -146,6 +146,8 @@ class PlaybackSessionManager(
     val sessionPlayer: ChapterAwarePlayer = ChapterAwarePlayer(
         wrappedPlayer = exoPlayer,
         seekerWindowProvider = { resolveCurrentSeekerWindow() },
+        hasPreviousChapterProvider = { stateStore.current.hasPreviousChapter },
+        hasNextChapterProvider = { stateStore.current.hasNextChapter },
         onPreviousChapter = { previousChapter() },
         onNextChapter = { nextChapter() },
         onSeekBack = { seekByConfiguredDelta(forward = false) },

@@ -25,52 +25,61 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Pure builder for Android 13–16 SystemUI media notification button preferences:
- * - **Primary compact & lock-screen slots:** Quick Rewind (`SLOT_BACK`) & Quick Forward (`SLOT_FORWARD`)
- * - **Secondary expanded slots:** Previous Chapter (`SLOT_BACK_SECONDARY`) & Next Chapter (`SLOT_FORWARD_SECONDARY`)
+ * Pure builder for Android 13–16 SystemUI media notification secondary button preferences:
+ * - **Standard primary OS slots (`ACTION_SKIP_TO_PREVIOUS` / `ACTION_SKIP_TO_NEXT`):**
+ *   Provided natively by [ChapterAwarePlayer] so Control Center, Output Switcher, OEM Floating
+ *   Island / Live Alerts, and Lock Screen all have active Previous/Next Chapter controls.
+ * - **Secondary notification slots:** Quick Rewind (`SLOT_BACK_SECONDARY`) & Quick Forward
+ *   (`SLOT_FORWARD_SECONDARY`) so the full Notification Tray shows all 5 buttons without duplicates.
  */
 @OptIn(UnstableApi::class)
 internal object NotificationMediaButtonBuilder {
 
-    fun build(
+    internal data class ButtonSpec(
+        val customAction: String,
+        val displayName: String,
+        val iconConstant: Int,
+        val primarySlot: Int
+    )
+
+    internal fun describeButtons(
         skipBackSeconds: Int,
-        skipForwardSeconds: Int,
-        hasPreviousChapter: Boolean,
-        hasNextChapter: Boolean
-    ): List<CommandButton> {
+        skipForwardSeconds: Int
+    ): List<ButtonSpec> {
         val safeBack = PlaybackRewindConfig.clampSkipSec(skipBackSeconds)
         val safeForward = PlaybackRewindConfig.clampSkipSec(skipForwardSeconds)
+        return listOf(
+            ButtonSpec(
+                customAction = PlaybackCommands.ACTION_SEEK_BACK,
+                displayName = "Rewind ${safeBack}s",
+                iconConstant = resolveRewindIcon(safeBack),
+                primarySlot = CommandButton.SLOT_BACK_SECONDARY
+            ),
+            ButtonSpec(
+                customAction = PlaybackCommands.ACTION_SEEK_FORWARD,
+                displayName = "Forward ${safeForward}s",
+                iconConstant = resolveForwardIcon(safeForward),
+                primarySlot = CommandButton.SLOT_FORWARD_SECONDARY
+            )
+        )
+    }
 
-        val buttons = mutableListOf<CommandButton>()
-        buttons += CommandButton.Builder(resolveRewindIcon(safeBack))
-            .setDisplayName("Rewind ${safeBack}s")
-            .setSessionCommand(PlaybackCommands.COMMAND_SEEK_BACK)
-            .setSlots(CommandButton.SLOT_BACK)
-            .build()
-
-        buttons += CommandButton.Builder(resolveForwardIcon(safeForward))
-            .setDisplayName("Forward ${safeForward}s")
-            .setSessionCommand(PlaybackCommands.COMMAND_SEEK_FORWARD)
-            .setSlots(CommandButton.SLOT_FORWARD)
-            .build()
-
-        if (hasPreviousChapter) {
-            buttons += CommandButton.Builder(CommandButton.ICON_PREVIOUS)
-                .setDisplayName("Previous chapter")
-                .setSessionCommand(PlaybackCommands.COMMAND_PREVIOUS_CHAPTER)
-                .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
+    fun build(
+        skipBackSeconds: Int,
+        skipForwardSeconds: Int
+    ): List<CommandButton> {
+        return describeButtons(skipBackSeconds, skipForwardSeconds).map { spec ->
+            val command = if (spec.customAction == PlaybackCommands.ACTION_SEEK_BACK) {
+                PlaybackCommands.COMMAND_SEEK_BACK
+            } else {
+                PlaybackCommands.COMMAND_SEEK_FORWARD
+            }
+            CommandButton.Builder(spec.iconConstant)
+                .setDisplayName(spec.displayName)
+                .setSessionCommand(command)
+                .setSlots(spec.primarySlot, CommandButton.SLOT_OVERFLOW)
                 .build()
         }
-
-        if (hasNextChapter) {
-            buttons += CommandButton.Builder(CommandButton.ICON_NEXT)
-                .setDisplayName("Next chapter")
-                .setSessionCommand(PlaybackCommands.COMMAND_NEXT_CHAPTER)
-                .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
-                .build()
-        }
-
-        return buttons
     }
 
     internal fun resolveRewindIcon(seconds: Int): Int = when (seconds) {
@@ -102,9 +111,7 @@ class AudiobookPlaybackService : MediaSessionService() {
     private var sessionManager: PlaybackSessionManager? = null
     private var mediaSession: MediaSession? = null
     private var notificationProvider: AudiobookNotificationProvider? = null
-    private var lastButtonSignature: Quadruple<Int, Int, Boolean, Boolean>? = null
-
-    private data class Quadruple<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+    private var lastSkipButtonPair: Pair<Int, Int>? = null
 
     private val sessionCallback = object : MediaSession.Callback {
         override fun onConnect(
@@ -303,12 +310,9 @@ class AudiobookPlaybackService : MediaSessionService() {
     private fun currentMediaButtonPreferences(): List<CommandButton> {
         val app = application as AudiobookApplication
         val settings = app.latestSettings
-        val uiState = app.playbackStateStore.current
         return NotificationMediaButtonBuilder.build(
             skipBackSeconds = settings.skipBackSeconds,
-            skipForwardSeconds = settings.skipForwardSeconds,
-            hasPreviousChapter = uiState.hasPreviousChapter,
-            hasNextChapter = uiState.hasNextChapter
+            skipForwardSeconds = settings.skipForwardSeconds
         )
     }
 
@@ -316,21 +320,14 @@ class AudiobookPlaybackService : MediaSessionService() {
         val session = mediaSession ?: return
         val app = application as AudiobookApplication
         val settings = app.latestSettings
-        val uiState = app.playbackStateStore.current
-        val signature = Quadruple(
-            PlaybackRewindConfig.clampSkipSec(settings.skipBackSeconds),
-            PlaybackRewindConfig.clampSkipSec(settings.skipForwardSeconds),
-            uiState.hasPreviousChapter,
-            uiState.hasNextChapter
-        )
-        if (signature == lastButtonSignature) return
-        lastButtonSignature = signature
+        val pair = PlaybackRewindConfig.clampSkipSec(settings.skipBackSeconds) to
+            PlaybackRewindConfig.clampSkipSec(settings.skipForwardSeconds)
+        if (pair == lastSkipButtonPair) return
+        lastSkipButtonPair = pair
         session.setMediaButtonPreferences(
             NotificationMediaButtonBuilder.build(
-                skipBackSeconds = signature.a,
-                skipForwardSeconds = signature.b,
-                hasPreviousChapter = signature.c,
-                hasNextChapter = signature.d
+                skipBackSeconds = pair.first,
+                skipForwardSeconds = pair.second
             )
         )
     }
