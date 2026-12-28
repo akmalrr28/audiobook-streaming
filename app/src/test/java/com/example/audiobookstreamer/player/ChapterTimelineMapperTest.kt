@@ -1,6 +1,7 @@
 package com.example.audiobookstreamer.player
 
 import androidx.media3.session.CommandButton
+import com.example.audiobookstreamer.R
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -45,32 +46,24 @@ class ChapterTimelineMapperTest {
     }
 
     @Test
-    fun skipIconsMapConfiguredIntervalsAccurately() {
-        assertEquals(CommandButton.ICON_SKIP_BACK_5, NotificationMediaButtonBuilder.resolveRewindIcon(5))
-        assertEquals(CommandButton.ICON_SKIP_BACK_10, NotificationMediaButtonBuilder.resolveRewindIcon(10))
-        assertEquals(CommandButton.ICON_SKIP_BACK_15, NotificationMediaButtonBuilder.resolveRewindIcon(15))
-        assertEquals(CommandButton.ICON_SKIP_BACK_30, NotificationMediaButtonBuilder.resolveRewindIcon(30))
-        assertEquals(CommandButton.ICON_SKIP_BACK, NotificationMediaButtonBuilder.resolveRewindIcon(20))
-
-        assertEquals(CommandButton.ICON_SKIP_FORWARD_5, NotificationMediaButtonBuilder.resolveForwardIcon(5))
-        assertEquals(CommandButton.ICON_SKIP_FORWARD_10, NotificationMediaButtonBuilder.resolveForwardIcon(10))
-        assertEquals(CommandButton.ICON_SKIP_FORWARD_15, NotificationMediaButtonBuilder.resolveForwardIcon(15))
-        assertEquals(CommandButton.ICON_SKIP_FORWARD_30, NotificationMediaButtonBuilder.resolveForwardIcon(30))
-        assertEquals(CommandButton.ICON_SKIP_FORWARD, NotificationMediaButtonBuilder.resolveForwardIcon(45))
-    }
-
-    @Test
-    fun notificationButtonsProvideSecondaryRewindAndForwardWithoutDuplicatingChapterSkip() {
-        val specs = NotificationMediaButtonBuilder.describeButtons(
-            skipBackSeconds = 15,
-            skipForwardSeconds = 30
+    fun notificationButtonsProvideSecondaryChapterControlsWithDistinctIcons() {
+        val both = NotificationMediaButtonBuilder.describeButtons(
+            hasPreviousChapter = true,
+            hasNextChapter = true
         )
-        assertEquals(2, specs.size)
-        assertEquals(PlaybackCommands.ACTION_SEEK_BACK, specs[0].customAction)
-        assertEquals(CommandButton.SLOT_BACK_SECONDARY, specs[0].primarySlot)
-        assertEquals(CommandButton.ICON_SKIP_BACK_15, specs[0].iconConstant)
-        assertEquals(PlaybackCommands.ACTION_SEEK_FORWARD, specs[1].customAction)
-        assertEquals(CommandButton.SLOT_FORWARD_SECONDARY, specs[1].primarySlot)
-        assertEquals(CommandButton.ICON_SKIP_FORWARD_30, specs[1].iconConstant)
+        assertEquals(2, both.size)
+        assertEquals(PlaybackCommands.ACTION_PREVIOUS_CHAPTER, both[0].customAction)
+        assertEquals(CommandButton.SLOT_BACK_SECONDARY, both[0].primarySlot)
+        assertEquals(R.drawable.ic_notif_prev_chapter, both[0].customIconResId)
+        assertEquals(PlaybackCommands.ACTION_NEXT_CHAPTER, both[1].customAction)
+        assertEquals(CommandButton.SLOT_FORWARD_SECONDARY, both[1].primarySlot)
+        assertEquals(R.drawable.ic_notif_next_chapter, both[1].customIconResId)
+
+        val onlyNext = NotificationMediaButtonBuilder.describeButtons(
+            hasPreviousChapter = false,
+            hasNextChapter = true
+        )
+        assertEquals(1, onlyNext.size)
+        assertEquals(PlaybackCommands.ACTION_NEXT_CHAPTER, onlyNext[0].customAction)
     }
 }

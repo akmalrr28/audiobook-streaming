@@ -44,19 +44,16 @@ internal object ChapterTimelineMapper {
  * OEM Floating Island / Live Alerts, lock screens, and Bluetooth media controls expose:
  * - **Chapter-scoped duration, position, and scrubbing** matching the in-app Now Playing timeline
  *   (falling back cleanly to total book duration when a book has no embedded chapters).
- * - **Standard Previous / Next Chapter actions** (`ACTION_SKIP_TO_PREVIOUS` / `ACTION_SKIP_TO_NEXT`)
- *   so compact 3-button OS surfaces (Control Center, Output Switcher, Floating Island) have active
- *   Prev/Next Chapter controls, while the full Notification Shade adds Quick Rewind & Quick Forward
- *   via `MediaSession.setMediaButtonPreferences(...)` for a complete 5-button layout.
+ * - **Standard primary OS slots (`ACTION_SKIP_TO_PREVIOUS` / `ACTION_SKIP_TO_NEXT`) mapped to
+ *   Quick Rewind / Quick Forward** so compact 3-button OS surfaces (Floating Island notch,
+ *   Control Center, Output Switcher) always rewind & forward cleanly.
+ * - **Secondary notification slots** in [AudiobookPlaybackService] exposing Previous/Next Chapter
+ *   (`|«` / `»|`) so the full Notification Shade retains all 5 distinct controls.
  */
 @OptIn(UnstableApi::class)
 class ChapterAwarePlayer(
     private val wrappedPlayer: Player,
     private val seekerWindowProvider: () -> SeekerWindow,
-    private val hasPreviousChapterProvider: () -> Boolean,
-    private val hasNextChapterProvider: () -> Boolean,
-    private val onPreviousChapter: () -> Unit,
-    private val onNextChapter: () -> Unit,
     private val onSeekBack: () -> Unit = {},
     private val onSeekForward: () -> Unit = {},
     private val onSeekAbsolute: (Long) -> Unit = { wrappedPlayer.seekTo(it) },
@@ -69,22 +66,22 @@ class ChapterAwarePlayer(
 
     override fun getState(): State {
         val state = super.getState()
+        val hasMedia = state.playlist.isNotEmpty()
         val commandsBuilder = state.availableCommands.buildUpon()
             .add(COMMAND_SEEK_BACK)
             .add(COMMAND_SEEK_FORWARD)
-        if (hasPreviousChapterProvider()) {
-            commandsBuilder.add(COMMAND_SEEK_TO_PREVIOUS)
-            commandsBuilder.add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+        if (hasMedia) {
+            commandsBuilder
+                .add(COMMAND_SEEK_TO_PREVIOUS)
+                .add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .add(COMMAND_SEEK_TO_NEXT)
+                .add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
         } else {
-            commandsBuilder.remove(COMMAND_SEEK_TO_PREVIOUS)
-            commandsBuilder.remove(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-        }
-        if (hasNextChapterProvider()) {
-            commandsBuilder.add(COMMAND_SEEK_TO_NEXT)
-            commandsBuilder.add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-        } else {
-            commandsBuilder.remove(COMMAND_SEEK_TO_NEXT)
-            commandsBuilder.remove(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+            commandsBuilder
+                .remove(COMMAND_SEEK_TO_PREVIOUS)
+                .remove(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .remove(COMMAND_SEEK_TO_NEXT)
+                .remove(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
         }
 
         val window = seekerWindowProvider()
@@ -135,19 +132,13 @@ class ChapterAwarePlayer(
     ): ListenableFuture<*> {
         return when (seekCommand) {
             COMMAND_SEEK_TO_PREVIOUS,
-            COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> {
-                onPreviousChapter()
-                Futures.immediateVoidFuture()
-            }
-            COMMAND_SEEK_TO_NEXT,
-            COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> {
-                onNextChapter()
-                Futures.immediateVoidFuture()
-            }
+            COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
             COMMAND_SEEK_BACK -> {
                 onSeekBack()
                 Futures.immediateVoidFuture()
             }
+            COMMAND_SEEK_TO_NEXT,
+            COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
             COMMAND_SEEK_FORWARD -> {
                 onSeekForward()
                 Futures.immediateVoidFuture()
