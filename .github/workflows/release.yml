@@ -4,10 +4,21 @@ on:
   push:
     tags:
       - 'v*'
+      - 'android-v*'
+      - 'desktop-v*'
   workflow_dispatch:
     inputs:
+      target:
+        description: 'Platform target to build and publish'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - android
+          - desktop
       version:
-        description: 'Release version (MAJOR.MINOR.PATCH, e.g. 1.1.3). Leave blank to use gradle.properties.'
+        description: 'Release version (MAJOR.MINOR.PATCH, e.g. 1.2.2). Leave blank to use gradle.properties.'
         required: false
         type: string
 
@@ -20,40 +31,101 @@ concurrency:
 
 jobs:
   resolve-version:
-    name: Resolve Release Version
+    name: Resolve Release Version & Target
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
+      build_android: ${{ steps.ver.outputs.build_android }}
+      build_windows: ${{ steps.ver.outputs.build_windows }}
+      release_title: ${{ steps.ver.outputs.release_title }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Determine and validate version
+      - name: Determine target, version, and tag
         id: ver
         shell: bash
         run: |
+          BUILD_ANDROID=false
+          BUILD_WINDOWS=false
+
           if [ "${{ github.event_name }}" = "push" ]; then
-            RAW="${GITHUB_REF_NAME#v}"
-          elif [ -n "${{ inputs.version }}" ]; then
-            RAW="${{ inputs.version }}"
-            RAW="${RAW#v}"
+            TAG="${GITHUB_REF_NAME}"
+            case "$TAG" in
+              android-v*)
+                BUILD_ANDROID=true
+                RAW="${TAG#android-v}"
+                TITLE="Audiobook Streamer Android v${RAW}"
+                ;;
+              desktop-v*)
+                BUILD_WINDOWS=true
+                RAW="${TAG#desktop-v}"
+                TITLE="Audiobook Streamer Desktop v${RAW}"
+                ;;
+              v*)
+                BUILD_ANDROID=true
+                BUILD_WINDOWS=true
+                RAW="${TAG#v}"
+                TITLE="Audiobook Streamer v${RAW}"
+                ;;
+              *)
+                echo "Error: Unsupported tag format '$TAG'. Use vX.Y.Z, android-vX.Y.Z, or desktop-vX.Y.Z."
+                exit 1
+                ;;
+            esac
           else
-            RAW="$(grep -E '^appVersionName=' gradle.properties | head -n1 | cut -d'=' -f2 | tr -d '\r\n ')"
+            TARGET="${{ inputs.target }}"
+            RAW="${{ inputs.version }}"
+            RAW="${RAW#android-v}"
+            RAW="${RAW#desktop-v}"
+            RAW="${RAW#v}"
+
+            case "$TARGET" in
+              android)
+                BUILD_ANDROID=true
+                if [ -z "$RAW" ]; then
+                  RAW="$(grep -E '^androidVersionName=' gradle.properties | head -n1 | cut -d'=' -f2 | tr -d '\r\n ')"
+                fi
+                TAG="android-v${RAW}"
+                TITLE="Audiobook Streamer Android v${RAW}"
+                ;;
+              desktop)
+                BUILD_WINDOWS=true
+                if [ -z "$RAW" ]; then
+                  RAW="$(grep -E '^desktopVersionName=' gradle.properties | head -n1 | cut -d'=' -f2 | tr -d '\r\n ')"
+                fi
+                TAG="desktop-v${RAW}"
+                TITLE="Audiobook Streamer Desktop v${RAW}"
+                ;;
+              *)
+                BUILD_ANDROID=true
+                BUILD_WINDOWS=true
+                if [ -z "$RAW" ]; then
+                  RAW="$(grep -E '^androidVersionName=' gradle.properties | head -n1 | cut -d'=' -f2 | tr -d '\r\n ')"
+                fi
+                TAG="v${RAW}"
+                TITLE="Audiobook Streamer v${RAW}"
+                ;;
+            esac
           fi
 
           if ! [[ "$RAW" =~ ^[1-9][0-9]*\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Error: Version '$RAW' must match MAJOR.MINOR.PATCH with MAJOR >= 1 (required by Windows MSI), e.g. 1.1.3"
+            echo "Error: Version '$RAW' must match MAJOR.MINOR.PATCH with MAJOR >= 1 (e.g. 1.2.2)"
             exit 1
           fi
 
           echo "version=$RAW" >> "$GITHUB_OUTPUT"
-          echo "tag=v$RAW" >> "$GITHUB_OUTPUT"
-          echo "Resolved release version: $RAW (tag: v$RAW)"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "build_android=$BUILD_ANDROID" >> "$GITHUB_OUTPUT"
+          echo "build_windows=$BUILD_WINDOWS" >> "$GITHUB_OUTPUT"
+          echo "release_title=$TITLE" >> "$GITHUB_OUTPUT"
+          echo "Resolved target: android=$BUILD_ANDROID windows=$BUILD_WINDOWS version=$RAW tag=$TAG"
 
   build-android:
     name: Build Android APK
     needs: resolve-version
+    if: needs.resolve-version.outputs.build_android == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -122,7 +194,7 @@ jobs:
           fi
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK_SRC"
           mkdir -p release-assets
-          cp "$APK_SRC" "release-assets/Audiobook-Streamer-${{ needs.resolve-version.outputs.tag }}-android.apk"
+          cp "$APK_SRC" "release-assets/Audiobook-Streamer-v${{ needs.resolve-version.outputs.version }}-android.apk"
           ls -lh release-assets/
 
       - name: Clean up temporary keystore
@@ -140,6 +212,7 @@ jobs:
   build-windows:
     name: Build Windows MSI
     needs: resolve-version
+    if: needs.resolve-version.outputs.build_windows == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -175,7 +248,7 @@ jobs:
             throw "Windows MSI installer not found."
           }
           New-Item -ItemType Directory -Path "release-assets" -Force | Out-Null
-          $dest = "release-assets\Audiobook-Streamer-${{ needs.resolve-version.outputs.tag }}-windows-x64.msi"
+          $dest = "release-assets\Audiobook-Streamer-v${{ needs.resolve-version.outputs.version }}-windows-x64.msi"
           Copy-Item $msi.FullName -Destination $dest -Force
           Get-Item $dest | Select-Object Name, Length
 
@@ -189,18 +262,26 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [resolve-version, build-android, build-windows]
+    if: >-
+      always() &&
+      needs.resolve-version.result == 'success' &&
+      (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') &&
+      (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
+      (needs.build-android.result == 'success' || needs.build-windows.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Download Android APK artifact
+        if: needs.resolve-version.outputs.build_android == 'true'
         uses: actions/download-artifact@v4
         with:
           name: android-apk
           path: release-assets
 
       - name: Download Windows MSI artifact
+        if: needs.resolve-version.outputs.build_windows == 'true'
         uses: actions/download-artifact@v4
         with:
           name: windows-msi
@@ -210,7 +291,13 @@ jobs:
         shell: bash
         run: |
           cd release-assets
-          sha256sum *.apk *.msi > SHA256SUMS.txt
+          shopt -s nullglob
+          FILES=(*.apk *.msi)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "Error: No release assets found."
+            exit 1
+          fi
+          sha256sum "${FILES[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create or update GitHub Release
@@ -219,39 +306,48 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.resolve-version.outputs.tag }}
           VERSION: ${{ needs.resolve-version.outputs.version }}
+          RELEASE_TITLE: ${{ needs.resolve-version.outputs.release_title }}
+          BUILD_ANDROID: ${{ needs.resolve-version.outputs.build_android }}
+          BUILD_WINDOWS: ${{ needs.resolve-version.outputs.build_windows }}
         run: |
-          APK_NAME="Audiobook-Streamer-${TAG}-android.apk"
-          MSI_NAME="Audiobook-Streamer-${TAG}-windows-x64.msi"
+          APK_NAME="Audiobook-Streamer-v${VERSION}-android.apk"
+          MSI_NAME="Audiobook-Streamer-v${VERSION}-windows-x64.msi"
 
-          cat > release-notes.md <<EOF
-          ## Download Installer
+          {
+            echo "## Download Installer"
+            echo ""
+            if [ "$BUILD_ANDROID" = "true" ]; then
+              echo "- **Android (APK):** \`${APK_NAME}\`"
+              echo "  - Signed with the persistent release key (installs directly over existing versions without losing data)."
+            fi
+            if [ "$BUILD_WINDOWS" = "true" ]; then
+              echo "- **Windows Desktop (x64 MSI):** \`${MSI_NAME}\`"
+              echo "  - Bundled with JVM runtime & \`libmpv-2.dll\`; supports automatic in-place upgrades."
+            fi
+            echo "- **Checksums:** \`SHA256SUMS.txt\`"
+          } > release-notes.md
 
-          - **Android (APK):** \`${APK_NAME}\`
-            - Signed with the persistent release key (future updates install directly over existing versions without losing data).
-            - *First-time switch from local debug APK:* sync your progress to WebDAV first, uninstall the old debug build, then install this release APK.
-          - **Windows Desktop (x64 MSI):** \`${MSI_NAME}\`
-            - Bundled with JVM runtime & \`libmpv-2.dll\`; supports automatic in-place upgrades.
-          - **Checksums:** \`SHA256SUMS.txt\`
-          EOF
+          ASSETS=()
+          if [ "$BUILD_ANDROID" = "true" ]; then ASSETS+=("release-assets/${APK_NAME}"); fi
+          if [ "$BUILD_WINDOWS" = "true" ]; then ASSETS+=("release-assets/${MSI_NAME}"); fi
+          ASSETS+=("release-assets/SHA256SUMS.txt")
+
+          LATEST_FLAG=()
+          if [ "$BUILD_ANDROID" = "true" ] && [ "$BUILD_WINDOWS" = "true" ]; then
+            LATEST_FLAG+=(--latest)
+          fi
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" \
-              "release-assets/${APK_NAME}" \
-              "release-assets/${MSI_NAME}" \
-              "release-assets/SHA256SUMS.txt" \
-              --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
             gh release edit "$TAG" \
-              --title "Audiobook Streamer ${TAG}" \
+              --title "${RELEASE_TITLE}" \
               --notes-file release-notes.md \
-              --latest
+              "${LATEST_FLAG[@]}"
           else
-            gh release create "$TAG" \
-              "release-assets/${APK_NAME}" \
-              "release-assets/${MSI_NAME}" \
-              "release-assets/SHA256SUMS.txt" \
+            gh release create "$TAG" "${ASSETS[@]}" \
               --target "${GITHUB_SHA}" \
-              --title "Audiobook Streamer ${TAG}" \
+              --title "${RELEASE_TITLE}" \
               --notes-file release-notes.md \
               --generate-notes \
-              --latest
+              "${LATEST_FLAG[@]}"
           fi

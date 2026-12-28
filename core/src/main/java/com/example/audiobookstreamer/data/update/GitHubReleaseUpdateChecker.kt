@@ -7,6 +7,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -29,7 +30,7 @@ class GitHubReleaseUpdateChecker(
         val currentSemVer = SemanticVersion.parse(currentVersion)
             ?: return@withContext UpdateCheckResult.Error("Invalid current app version: $currentVersion")
 
-        val apiUrl = "https://api.github.com/repos/$owner/$repo/releases/latest"
+        val apiUrl = "https://api.github.com/repos/$owner/$repo/releases?per_page=15"
         val request = Request.Builder()
             .url(apiUrl)
             .header("Accept", "application/vnd.github+json")
@@ -47,8 +48,8 @@ class GitHubReleaseUpdateChecker(
                     return@withContext UpdateCheckResult.Error(reason)
                 }
                 val body = response.body.string()
-                val release = parseLatestReleaseJson(body, platform)
-                    ?: return@withContext UpdateCheckResult.Error("Latest release does not include an installer for this platform.")
+                val release = parseLatestReleaseForPlatformJson(body, platform)
+                    ?: return@withContext UpdateCheckResult.UpToDate(currentVersion)
 
                 val latestSemVer = SemanticVersion.parse(release.versionName)
                     ?: return@withContext UpdateCheckResult.Error("Unrecognized release version: ${release.tagName}")
@@ -178,9 +179,31 @@ class GitHubReleaseUpdateChecker(
             .followSslRedirects(true)
             .build()
 
+        fun parseLatestReleaseForPlatformJson(jsonArrayText: String, platform: AppPlatform): ReleaseInfo? {
+            if (jsonArrayText.isBlank()) return null
+            val array = runCatching { JSONArray(jsonArrayText) }.getOrNull() ?: return null
+            var bestRelease: ReleaseInfo? = null
+            var bestVersion: SemanticVersion? = null
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                if (obj.optBoolean("draft", false) || obj.optBoolean("prerelease", false)) continue
+                val candidate = parseReleaseObject(obj, platform) ?: continue
+                val candidateVer = SemanticVersion.parse(candidate.versionName) ?: continue
+                if (bestVersion == null || candidateVer > bestVersion) {
+                    bestVersion = candidateVer
+                    bestRelease = candidate
+                }
+            }
+            return bestRelease
+        }
+
         fun parseLatestReleaseJson(jsonText: String, platform: AppPlatform): ReleaseInfo? {
             if (jsonText.isBlank()) return null
             val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
+            return parseReleaseObject(root, platform)
+        }
+
+        private fun parseReleaseObject(root: JSONObject, platform: AppPlatform): ReleaseInfo? {
             if (root.optBoolean("draft", false)) return null
 
             val tagName = root.optString("tag_name", "").trim()

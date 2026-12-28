@@ -35,14 +35,20 @@ Installer terbaru untuk **Android (`.apk`)** dan **Windows Desktop (`.msi`)** se
 
 ### Cara Menerbitkan Versi Baru (Otomatis via GitHub Actions)
 
-Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) akan otomatis menjalankan unit test, membangun APK Android (signed) dan MSI Windows, lalu mengunggahnya ke GitHub Releases melalui salah satu cara berikut:
+Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) mendukung rilis gabungan maupun rilis terpisah per platform:
 
 1. **Push tag versi:**
    ```powershell
-   git tag v1.1.4
-   git push origin v1.1.4
+   # Rilis Android + Windows Desktop sekaligus
+   git tag v1.3.0; git push origin v1.3.0
+
+   # Rilis khusus Android saja (PC Windows tidak akan mendapat notice update)
+   git tag android-v1.2.2; git push origin android-v1.2.2
+
+   # Rilis khusus Windows Desktop saja (HP Android tidak akan mendapat notice update)
+   git tag desktop-v1.2.2; git push origin desktop-v1.2.2
    ```
-2. **Manual dari browser (tanpa terminal):** Buka tab **Actions → Build & Publish Release → Run workflow**, isi nomor versi (mis. `1.1.4`, atau kosongkan untuk memakai `appVersionName` di `gradle.properties`), lalu klik **Run workflow**.
+2. **Manual dari browser (tanpa terminal):** Buka tab **Actions → Build & Publish Release → Run workflow**, pilih target (`both`, `android`, atau `desktop`) dan isi nomor versi, lalu klik **Run workflow**.
 
 ## Prasyarat Build
 

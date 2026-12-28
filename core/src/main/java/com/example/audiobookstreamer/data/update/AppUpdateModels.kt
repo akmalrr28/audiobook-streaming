@@ -23,7 +23,10 @@ data class SemanticVersion(
     override fun toString(): String = "$major.$minor.$patch"
 
     companion object {
-        private val VERSION_REGEX = Regex("""^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$""", RegexOption.IGNORE_CASE)
+        private val VERSION_REGEX = Regex(
+            """^(?:(?:android|desktop)-)?v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$""",
+            RegexOption.IGNORE_CASE
+        )
 
         fun parse(raw: String?): SemanticVersion? {
             val cleaned = raw?.trim().orEmpty()

@@ -30,7 +30,64 @@ class GitHubReleaseUpdateCheckerTest {
         assertTrue(v1100!! > v120)
         assertTrue(v200!! > v1100)
         assertEquals(0, SemanticVersion.parse("1.1.3")!!.compareTo(v113))
+        assertEquals(SemanticVersion(1, 2, 2), SemanticVersion.parse("android-v1.2.2"))
+        assertEquals(SemanticVersion(1, 3, 0), SemanticVersion.parse("desktop-v1.3.0"))
         assertNull(SemanticVersion.parse("invalid-tag"))
+    }
+
+    @Test
+    fun platformIndependentReleaseListPicksNewestMatchingPlatformOnly() {
+        val listJson = """
+            [
+              {
+                "tag_name": "android-v1.2.2",
+                "name": "Audiobook Streamer Android v1.2.2",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/akmalrr28/audiobook-streaming/releases/tag/android-v1.2.2",
+                "published_at": "2026-12-28T09:00:00Z",
+                "body": "Android-only UI polish",
+                "assets": [
+                  {
+                    "name": "Audiobook-Streamer-v1.2.2-android.apk",
+                    "browser_download_url": "https://example.com/android-v1.2.2/app.apk",
+                    "size": 14000000
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.2.1",
+                "name": "Audiobook Streamer v1.2.1",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/akmalrr28/audiobook-streaming/releases/tag/v1.2.1",
+                "published_at": "2026-12-28T07:50:00Z",
+                "body": "Combined release",
+                "assets": [
+                  {
+                    "name": "Audiobook-Streamer-v1.2.1-android.apk",
+                    "browser_download_url": "https://example.com/v1.2.1/app.apk",
+                    "size": 14000000
+                  },
+                  {
+                    "name": "Audiobook-Streamer-v1.2.1-windows-x64.msi",
+                    "browser_download_url": "https://example.com/v1.2.1/app.msi",
+                    "size": 130000000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val androidLatest = GitHubReleaseUpdateChecker.parseLatestReleaseForPlatformJson(listJson, AppPlatform.ANDROID)
+        assertNotNull(androidLatest)
+        assertEquals("1.2.2", androidLatest!!.versionName)
+        assertEquals("android-v1.2.2", androidLatest.tagName)
+
+        val windowsLatest = GitHubReleaseUpdateChecker.parseLatestReleaseForPlatformJson(listJson, AppPlatform.WINDOWS_X64)
+        assertNotNull(windowsLatest)
+        assertEquals("1.2.1", windowsLatest!!.versionName)
+        assertEquals("v1.2.1", windowsLatest.tagName)
     }
 
     @Test
