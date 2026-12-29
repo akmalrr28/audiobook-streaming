@@ -293,6 +293,22 @@ object DesktopIcons {
         }
     }
 
+    /** Crisp download-done check above a local-storage tray for offline-ready badges. */
+    val OfflineReady: ImageVector by lazy {
+        icon("OfflineReady") {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.35f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(5f, 10.8f); lineTo(9.5f, 15.3f); lineTo(19.2f, 5.6f)
+                moveTo(5f, 19.4f); horizontalLineTo(19f)
+            }
+        }
+    }
+
     private fun icon(
         name: String,
         block: ImageVector.Builder.() -> Unit

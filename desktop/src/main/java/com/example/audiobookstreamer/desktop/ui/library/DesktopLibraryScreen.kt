@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
@@ -58,6 +59,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -911,20 +914,7 @@ private fun DesktopBookRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (downloadedRecord != null) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Text(
-                            text = "Offline",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 10.sp
-                            ),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
+                    DesktopOfflineBadge()
                 }
                 Text(
                     text = metaParts.joinToString(" · "),
@@ -1132,6 +1122,53 @@ private fun DesktopBookRow(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DesktopOfflineBadge(
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalDesktopIsDarkTheme.current
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.tertiaryContainer.copy(
+            alpha = if (isDark) 0.58f else 0.56f
+        ),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.tertiary.copy(
+                alpha = if (isDark) 0.36f else 0.28f
+            )
+        ),
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = "Available offline"
+        }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(start = 6.5.dp, end = 8.dp, top = 2.dp, bottom = 2.dp)
+        ) {
+            Icon(
+                imageVector = DesktopIcons.OfflineReady,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = "Offline",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
+                    letterSpacing = 0.2.sp
+                ),
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
