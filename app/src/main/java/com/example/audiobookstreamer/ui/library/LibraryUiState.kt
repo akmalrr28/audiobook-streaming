@@ -1,6 +1,8 @@
 package com.example.audiobookstreamer.ui.library
 
 import com.example.audiobookstreamer.data.db.BookProgressEntity
+import com.example.audiobookstreamer.data.download.DownloadProgress
+import com.example.audiobookstreamer.data.download.DownloadedBookRecord
 import com.example.audiobookstreamer.data.library.BookCollection
 import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavItem
@@ -36,6 +38,8 @@ data class LibraryUiState(
     val progressByBookId: Map<String, BookProgressEntity> = emptyMap(),
     val coverPathsByBookId: Map<String, String> = emptyMap(),
     val chapterCountByBookId: Map<String, Int> = emptyMap(),
+    val downloadedBooksById: Map<String, DownloadedBookRecord> = emptyMap(),
+    val activeDownloadsById: Map<String, DownloadProgress> = emptyMap(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val partialAccountWarning: String? = null,

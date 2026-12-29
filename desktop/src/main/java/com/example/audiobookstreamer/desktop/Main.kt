@@ -45,7 +45,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
+import javax.swing.UIManager
 import kotlin.system.exitProcess
 
 fun main() {
@@ -127,6 +129,10 @@ fun main() {
     val isMuted by container.playbackController.isMuted.collectAsState()
     val syncState by container.progressSyncManager.state.collectAsState()
     val updateState by container.appUpdater.state.collectAsState()
+    val downloadedBooks by container.bookDownloadManager.downloadedBooks.collectAsState()
+    val activeDownloads by container.bookDownloadManager.activeDownloads.collectAsState()
+    val downloadDirectory by container.bookDownloadManager.downloadDirectory.collectAsState()
+    val hasCustomDownloadDirectory by container.bookDownloadManager.hasCustomDirectory.collectAsState()
 
     LaunchedEffect(container) {
         container.appUpdater.checkForUpdatesIfDue()
@@ -325,6 +331,10 @@ fun main() {
                 progressByBookId = progressByBookId,
                 coverPathsByBookId = coverPaths,
                 chapterCountByBookId = chapterCountByBookId,
+                downloadedBooksById = downloadedBooks,
+                activeDownloadsById = activeDownloads,
+                downloadDirectoryPath = downloadDirectory.absolutePath,
+                hasCustomDownloadDirectory = hasCustomDownloadDirectory,
                 playerState = playerState,
                 volumePercent = volumePercent,
                 isMuted = isMuted,
@@ -503,7 +513,29 @@ fun main() {
                     }
                 },
                 onSkipUpdateVersion = container.appUpdater::skipVersion,
-                onDismissUpdateNotice = container.appUpdater::dismissNotice
+                onDismissUpdateNotice = container.appUpdater::dismissNotice,
+                onDownloadBook = container.bookDownloadManager::downloadBook,
+                onCancelBookDownload = container.bookDownloadManager::cancelDownload,
+                onDeleteLocalDownload = container.bookDownloadManager::deleteLocalDownload,
+                onRevealLocalDownload = container.bookDownloadManager::revealBookInExplorer,
+                onChooseDownloadDirectory = {
+                    val currentDir = container.bookDownloadManager.downloadDirectory.value
+                    SwingUtilities.invokeLater {
+                        runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
+                        val chooser = JFileChooser(currentDir.takeIf { it.isDirectory }).apply {
+                            dialogTitle = "Choose Audiobook Download Folder"
+                            fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                            isAcceptAllFileFilterUsed = false
+                        }
+                        if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                            chooser.selectedFile?.let { picked ->
+                                container.bookDownloadManager.setDownloadDirectory(picked)
+                            }
+                        }
+                    }
+                },
+                onOpenDownloadDirectory = container.bookDownloadManager::openDownloadDirectoryInExplorer,
+                onResetDownloadDirectory = { container.bookDownloadManager.setDownloadDirectory(null) }
             )
         }
     }

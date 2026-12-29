@@ -124,6 +124,12 @@ fun SettingsScreen(
     onStartUpdateDownload: (ReleaseInfo) -> Unit = {},
     onInstallUpdate: (String) -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
+    downloadDirectoryLabel: String = "App storage / Audiobooks (default)",
+    hasCustomDownloadDirectory: Boolean = false,
+    downloadedBookCount: Int = 0,
+    downloadedTotalBytes: Long = 0L,
+    onPickDownloadDirectory: () -> Unit = {},
+    onResetDownloadDirectory: () -> Unit = {},
     bottomContentPadding: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
@@ -194,6 +200,12 @@ fun SettingsScreen(
             )
             SettingsSection.STORAGE -> StorageSettingsPage(
                 formState = formState,
+                downloadDirectoryLabel = downloadDirectoryLabel,
+                hasCustomDownloadDirectory = hasCustomDownloadDirectory,
+                downloadedBookCount = downloadedBookCount,
+                downloadedTotalBytes = downloadedTotalBytes,
+                onPickDownloadDirectory = onPickDownloadDirectory,
+                onResetDownloadDirectory = onResetDownloadDirectory,
                 bottomContentPadding = bottomContentPadding,
                 onMaxCacheSizeChange = onMaxCacheSizeChange,
                 onMaxCacheSizeCommitted = onMaxCacheSizeCommitted,
@@ -1103,6 +1115,12 @@ private fun IntervalStepperSetting(
 @Composable
 private fun StorageSettingsPage(
     formState: SettingsFormState,
+    downloadDirectoryLabel: String,
+    hasCustomDownloadDirectory: Boolean,
+    downloadedBookCount: Int,
+    downloadedTotalBytes: Long,
+    onPickDownloadDirectory: () -> Unit,
+    onResetDownloadDirectory: () -> Unit,
     bottomContentPadding: Dp,
     onMaxCacheSizeChange: (Int) -> Unit,
     onMaxCacheSizeCommitted: () -> Unit,
@@ -1115,6 +1133,11 @@ private fun StorageSettingsPage(
     } else {
         FileSizeFormatter.format(formState.currentCacheBytes)
     }
+    val downloadedSummary = when (downloadedBookCount) {
+        0 -> "No downloaded audiobooks yet"
+        1 -> "1 audiobook · ${FileSizeFormatter.format(downloadedTotalBytes)}"
+        else -> "$downloadedBookCount audiobooks · ${FileSizeFormatter.format(downloadedTotalBytes)}"
+    }
 
     Column(
         modifier = Modifier
@@ -1123,6 +1146,76 @@ private fun StorageSettingsPage(
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Offline downloads",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Downloaded audiobooks play directly from your device offline. Original files on your WebDAV server are never modified or deleted.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Download directory",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = downloadDirectoryLabel,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = downloadedSummary,
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onPickDownloadDirectory,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Change folder")
+                }
+                if (hasCustomDownloadDirectory) {
+                    TextButton(onClick = onResetDownloadDirectory) {
+                        Text("Reset default")
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        )
+
+        Text(
+            text = "Streaming cache",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
         Text(
             text = "Recently streamed audio is cached locally and automatically trimmed to stay within your limit.",
             style = MaterialTheme.typography.bodySmall,

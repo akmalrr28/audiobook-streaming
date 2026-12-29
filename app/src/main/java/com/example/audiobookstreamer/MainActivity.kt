@@ -15,11 +15,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.example.audiobookstreamer.ui.library.LibraryViewModel
 import com.example.audiobookstreamer.ui.navigation.AppShell
 import com.example.audiobookstreamer.ui.player.PlayerViewModel
 import com.example.audiobookstreamer.ui.settings.SettingsViewModel
 import com.example.audiobookstreamer.ui.theme.AudiobookStreamerTheme
+import kotlinx.coroutines.launch
 
 /** Single-activity entry point for the Audiobook Streamer app. */
 class MainActivity : ComponentActivity() {
@@ -36,6 +38,7 @@ class MainActivity : ComponentActivity() {
             app.libraryCollectionRepository,
             app.bookCoverRepository,
             app.chapterCacheRepository,
+            app.bookDownloadManager,
             onSyncProgress = { app.syncProgressWithWebDav(pushIfDirty = true, forcePull = true) }
         )
     }
@@ -68,6 +71,16 @@ class MainActivity : ComponentActivity() {
         notificationsEnabledState.value = granted || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
     }
 
+    private val pickDownloadDirectoryLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            lifecycleScope.launch {
+                app.bookDownloadManager.setCustomDownloadTree(treeUri)
+            }
+        }
+    }
+
     private var hasPromptedNotificationPermission = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,6 +91,20 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settingsForm by settingsViewModel.formState.collectAsStateWithLifecycle()
             val updateState by app.appUpdater.state.collectAsStateWithLifecycle()
+            val downloadDirPair by app.settingsRepository.downloadDirectoryFlow.collectAsStateWithLifecycle(
+                initialValue = "" to ""
+            )
+            val downloadedBooks by app.bookDownloadManager.downloadedBooks.collectAsStateWithLifecycle()
+            val (customTreeUri, customLabel) = downloadDirPair
+            val hasCustomDir = customTreeUri.isNotBlank()
+            val displayDirLabel = if (hasCustomDir) {
+                customLabel.ifBlank { customTreeUri }
+            } else {
+                app.bookDownloadManager.defaultDirectoryLabel
+            }
+            val downloadedCount = downloadedBooks.size
+            val downloadedBytes = downloadedBooks.values.sumOf { it.sizeBytes }
+
             AudiobookStreamerTheme(appTheme = settingsForm.appTheme) {
                 AppShell(
                     libraryViewModel = libraryViewModel,
@@ -96,6 +123,22 @@ class MainActivity : ComponentActivity() {
                     onSkipUpdateVersion = app.appUpdater::skipVersion,
                     onDismissUpdateNotice = app.appUpdater::dismissNotice,
                     onOpenNotificationSettings = ::openAppNotificationSettings,
+                    downloadDirectoryLabel = displayDirLabel,
+                    hasCustomDownloadDirectory = hasCustomDir,
+                    downloadedBookCount = downloadedCount,
+                    downloadedTotalBytes = downloadedBytes,
+                    onPickDownloadDirectory = { pickDownloadDirectoryLauncher.launch(null) },
+                    onResetDownloadDirectory = {
+                        lifecycleScope.launch {
+                            app.bookDownloadManager.resetDownloadDirectoryToDefault()
+                        }
+                    },
+                    onDownloadBook = { book ->
+                        requestNotificationPermissionIfNeeded()
+                        app.bookDownloadManager.downloadBook(book)
+                    },
+                    onCancelBookDownload = app.bookDownloadManager::cancelDownload,
+                    onDeleteLocalDownload = app.bookDownloadManager::deleteLocalDownload,
                     onPlaybackInitiated = ::requestNotificationPermissionIfNeeded
                 )
             }

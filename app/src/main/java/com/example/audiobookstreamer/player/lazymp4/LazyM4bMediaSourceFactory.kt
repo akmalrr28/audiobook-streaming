@@ -21,6 +21,7 @@ import com.example.audiobookstreamer.data.model.SupportedAudioFormats
 class LazyM4bMediaSourceFactory(
     private val dataSourceFactory: DataSource.Factory,
     private val fallbackFactory: DefaultMediaSourceFactory,
+    private val localFactory: DefaultMediaSourceFactory,
     private var loadErrorHandlingPolicy: LoadErrorHandlingPolicy,
     private val shouldLoadChapters: (bookId: String) -> Boolean,
     private val onChaptersLoaded: (bookId: String, chapters: List<BookChapter>) -> Unit,
@@ -33,6 +34,7 @@ class LazyM4bMediaSourceFactory(
         drmSessionManagerProvider: DrmSessionManagerProvider
     ): MediaSource.Factory {
         fallbackFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
+        localFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
         return this
     }
 
@@ -41,15 +43,20 @@ class LazyM4bMediaSourceFactory(
     ): MediaSource.Factory {
         this.loadErrorHandlingPolicy = loadErrorHandlingPolicy
         fallbackFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+        localFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
         return this
     }
 
     override fun getSupportedTypes(): IntArray = intArrayOf(C.CONTENT_TYPE_OTHER)
 
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
-        val fallbackSource = fallbackFactory.createMediaSource(mediaItem)
-        val uri = mediaItem.localConfiguration?.uri ?: return fallbackSource
+        val uri = mediaItem.localConfiguration?.uri ?: return fallbackFactory.createMediaSource(mediaItem)
         val scheme = uri.scheme?.lowercase()
+        if (scheme == "file" || scheme == "content") {
+            return localFactory.createMediaSource(mediaItem)
+        }
+
+        val fallbackSource = fallbackFactory.createMediaSource(mediaItem)
         val path = uri.encodedPath?.lowercase().orEmpty()
         val isHttpMp4 = (scheme == "http" || scheme == "https") &&
             SupportedAudioFormats.isMp4Container(path)

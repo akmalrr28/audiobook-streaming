@@ -46,6 +46,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.audiobookstreamer.data.download.DownloadProgress
+import com.example.audiobookstreamer.data.download.DownloadedBookRecord
 import com.example.audiobookstreamer.data.library.BookCollection
 import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavItem
@@ -88,6 +90,10 @@ fun DesktopAppShell(
     progressByBookId: Map<String, BookProgress>,
     coverPathsByBookId: Map<String, String>,
     chapterCountByBookId: Map<String, Int>,
+    downloadedBooksById: Map<String, DownloadedBookRecord> = emptyMap(),
+    activeDownloadsById: Map<String, DownloadProgress> = emptyMap(),
+    downloadDirectoryPath: String = "",
+    hasCustomDownloadDirectory: Boolean = false,
     playerState: PlayerUiState,
     volumePercent: Int,
     isMuted: Boolean,
@@ -144,7 +150,14 @@ fun DesktopAppShell(
     onCancelUpdateDownload: () -> Unit = {},
     onInstallUpdateAndExit: (String) -> Unit = {},
     onSkipUpdateVersion: (ReleaseInfo) -> Unit = {},
-    onDismissUpdateNotice: () -> Unit = {}
+    onDismissUpdateNotice: () -> Unit = {},
+    onDownloadBook: (WebDavItem) -> Unit = {},
+    onCancelBookDownload: (String) -> Unit = {},
+    onDeleteLocalDownload: (String) -> Unit = {},
+    onRevealLocalDownload: (String) -> Unit = {},
+    onChooseDownloadDirectory: () -> Unit = {},
+    onOpenDownloadDirectory: () -> Unit = {},
+    onResetDownloadDirectory: () -> Unit = {}
 ) {
     val activeCollection = remember(selectedCollectionId, collections) {
         selectedCollectionId?.let { id -> collections.firstOrNull { it.id == id } }
@@ -432,6 +445,8 @@ fun DesktopAppShell(
                             progressByBookId = progressByBookId,
                             coverPathsByBookId = coverPathsByBookId,
                             chapterCountByBookId = chapterCountByBookId,
+                            downloadedBooksById = downloadedBooksById,
+                            activeDownloadsById = activeDownloadsById,
                             activePlayingBookId = playerState.activeBookId,
                             hasCredentials = settings.hasCredentials,
                             isLoading = isLibraryLoading,
@@ -446,7 +461,11 @@ fun DesktopAppShell(
                             onCreateCollectionWithBook = { name, bookId -> onCreateCollection(name, listOf(bookId)) },
                             onMarkBookAsFinished = onMarkBookAsFinished,
                             onResetBookProgress = onResetBookProgress,
-                            onLoadBookProperties = onLoadBookProperties
+                            onLoadBookProperties = onLoadBookProperties,
+                            onDownloadBook = onDownloadBook,
+                            onCancelBookDownload = onCancelBookDownload,
+                            onDeleteLocalDownload = onDeleteLocalDownload,
+                            onRevealLocalDownload = onRevealLocalDownload
                         )
                         DesktopDestination.SETTINGS -> DesktopSettingsScreen(
                             settings = settings,
@@ -474,7 +493,14 @@ fun DesktopAppShell(
                             onCheckForUpdates = onCheckForUpdates,
                             onOpenUpdateNotice = onOpenUpdateNotice,
                             onStartUpdateDownload = onStartUpdateDownload,
-                            onInstallUpdateAndExit = onInstallUpdateAndExit
+                            onInstallUpdateAndExit = onInstallUpdateAndExit,
+                            downloadDirectoryPath = downloadDirectoryPath,
+                            hasCustomDownloadDirectory = hasCustomDownloadDirectory,
+                            downloadedBookCount = downloadedBooksById.size,
+                            downloadedTotalBytes = downloadedBooksById.values.sumOf { it.sizeBytes },
+                            onChooseDownloadDirectory = onChooseDownloadDirectory,
+                            onOpenDownloadDirectory = onOpenDownloadDirectory,
+                            onResetDownloadDirectory = onResetDownloadDirectory
                         )
                     }
                 }

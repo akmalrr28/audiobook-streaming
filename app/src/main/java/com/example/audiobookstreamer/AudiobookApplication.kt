@@ -9,6 +9,7 @@ import com.example.audiobookstreamer.data.sync.WebDavProgressSyncManager
 import kotlinx.coroutines.flow.first
 import java.io.File
 import com.example.audiobookstreamer.data.db.AppDatabase
+import com.example.audiobookstreamer.data.download.AndroidBookDownloadManager
 import com.example.audiobookstreamer.data.library.BookCoverRepository
 import com.example.audiobookstreamer.data.library.LibraryCollectionRepository
 import com.example.audiobookstreamer.data.model.WebDavSettings
@@ -97,6 +98,14 @@ class AudiobookApplication : Application() {
         AndroidAppUpdater(
             context = applicationContext,
             settingsRepository = settingsRepository
+        )
+    }
+
+    val bookDownloadManager by lazy {
+        AndroidBookDownloadManager(
+            context = applicationContext,
+            settingsRepository = settingsRepository,
+            settingsProvider = { latestSettings }
         )
     }
 

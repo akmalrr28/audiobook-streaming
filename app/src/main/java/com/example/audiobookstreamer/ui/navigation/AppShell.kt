@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.update.AppUpdateState
 import com.example.audiobookstreamer.data.update.ReleaseInfo
 import com.example.audiobookstreamer.player.PlaybackPositionHelper
@@ -109,6 +110,15 @@ fun AppShell(
     onSkipUpdateVersion: (ReleaseInfo) -> Unit = {},
     onDismissUpdateNotice: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
+    downloadDirectoryLabel: String = "App storage / Audiobooks (default)",
+    hasCustomDownloadDirectory: Boolean = false,
+    downloadedBookCount: Int = 0,
+    downloadedTotalBytes: Long = 0L,
+    onPickDownloadDirectory: () -> Unit = {},
+    onResetDownloadDirectory: () -> Unit = {},
+    onDownloadBook: (WebDavItem) -> Unit = {},
+    onCancelBookDownload: (String) -> Unit = {},
+    onDeleteLocalDownload: (String) -> Unit = {},
     onPlaybackInitiated: () -> Unit = {}
 ) {
     var activeTab by rememberSaveable { mutableStateOf(AppTab.LIBRARY) }
@@ -370,6 +380,9 @@ fun AppShell(
                                     onResetBookProgress = libraryViewModel::resetBookProgress,
                                     onMarkBookAsFinished = libraryViewModel::markBookAsFinished,
                                     onLoadBookProperties = libraryViewModel::loadChapterCountForProperties,
+                                    onDownloadBook = onDownloadBook,
+                                    onCancelBookDownload = onCancelBookDownload,
+                                    onDeleteLocalDownload = onDeleteLocalDownload,
                                     onRefresh = libraryViewModel::refresh,
                                     onOpenSettings = {
                                         activeTab = AppTab.SETTINGS
@@ -420,6 +433,12 @@ fun AppShell(
                                     onStartUpdateDownload = onStartUpdateDownload,
                                     onInstallUpdate = onInstallUpdate,
                                     onOpenNotificationSettings = onOpenNotificationSettings,
+                                    downloadDirectoryLabel = downloadDirectoryLabel,
+                                    hasCustomDownloadDirectory = hasCustomDownloadDirectory,
+                                    downloadedBookCount = downloadedBookCount,
+                                    downloadedTotalBytes = downloadedTotalBytes,
+                                    onPickDownloadDirectory = onPickDownloadDirectory,
+                                    onResetDownloadDirectory = onResetDownloadDirectory,
                                     bottomContentPadding = floatingBottomPadding,
                                     modifier = contentModifier
                                 )

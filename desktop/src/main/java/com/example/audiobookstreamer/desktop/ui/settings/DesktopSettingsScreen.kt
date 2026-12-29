@@ -91,6 +91,13 @@ fun DesktopSettingsScreen(
     onOpenUpdateNotice: () -> Unit = {},
     onStartUpdateDownload: (ReleaseInfo) -> Unit = {},
     onInstallUpdateAndExit: (String) -> Unit = {},
+    downloadDirectoryPath: String = "",
+    hasCustomDownloadDirectory: Boolean = false,
+    downloadedBookCount: Int = 0,
+    downloadedTotalBytes: Long = 0L,
+    onChooseDownloadDirectory: () -> Unit = {},
+    onOpenDownloadDirectory: () -> Unit = {},
+    onResetDownloadDirectory: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var cacheSliderMb by remember(settings.maxCacheSizeMb) { mutableFloatStateOf(settings.maxCacheSizeMb.toFloat()) }
@@ -389,7 +396,53 @@ fun DesktopSettingsScreen(
                 }
             }
 
-            // 5. Bounded Disk Cache
+            // 5. Offline Downloads Directory
+            SettingsSectionCard(
+                title = "Offline Downloads",
+                subtitle = "Downloaded audiobooks play directly from your PC offline. Original files on WebDAV are never modified or deleted."
+            ) {
+                val downloadedSummary = when (downloadedBookCount) {
+                    0 -> "No downloaded audiobooks yet"
+                    1 -> "1 audiobook · ${FileSizeFormatter.format(downloadedTotalBytes)}"
+                    else -> "$downloadedBookCount audiobooks · ${FileSizeFormatter.format(downloadedTotalBytes)}"
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = downloadDirectoryPath.ifBlank { "Default Music folder" },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = downloadedSummary,
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onChooseDownloadDirectory,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Change Folder...")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenDownloadDirectory,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Open Folder")
+                    }
+                    if (hasCustomDownloadDirectory) {
+                        TextButton(onClick = onResetDownloadDirectory) {
+                            Text("Reset to Default")
+                        }
+                    }
+                }
+            }
+
+            // 6. Bounded Disk Cache
             SettingsSectionCard(
                 title = "Bounded Audio Cache",
                 subtitle = "Strict LRU disk cache (100–200 MB) in %LOCALAPPDATA%\\AudiobookStreamer\\cache\\audio"

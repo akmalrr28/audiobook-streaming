@@ -60,6 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.audiobookstreamer.data.download.DownloadProgress
+import com.example.audiobookstreamer.data.download.DownloadStatus
+import com.example.audiobookstreamer.data.download.DownloadedBookRecord
 import com.example.audiobookstreamer.data.library.BookCollection
 import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavItem
@@ -94,6 +97,8 @@ fun DesktopLibraryScreen(
     progressByBookId: Map<String, BookProgress>,
     coverPathsByBookId: Map<String, String>,
     chapterCountByBookId: Map<String, Int>,
+    downloadedBooksById: Map<String, DownloadedBookRecord> = emptyMap(),
+    activeDownloadsById: Map<String, DownloadProgress> = emptyMap(),
     activePlayingBookId: String,
     hasCredentials: Boolean,
     isLoading: Boolean,
@@ -109,6 +114,10 @@ fun DesktopLibraryScreen(
     onMarkBookAsFinished: (WebDavItem) -> Unit,
     onResetBookProgress: (bookId: String) -> Unit,
     onLoadBookProperties: (bookId: String) -> Unit,
+    onDownloadBook: (WebDavItem) -> Unit = {},
+    onCancelBookDownload: (bookId: String) -> Unit = {},
+    onDeleteLocalDownload: (bookId: String) -> Unit = {},
+    onRevealLocalDownload: (bookId: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalDesktopIsDarkTheme.current
@@ -117,6 +126,7 @@ fun DesktopLibraryScreen(
     var newCollectionName by remember { mutableStateOf("") }
     var propertiesDialogForBook by remember { mutableStateOf<WebDavItem?>(null) }
     var resetProgressDialogForBook by remember { mutableStateOf<WebDavItem?>(null) }
+    var removeDownloadDialogForBook by remember { mutableStateOf<WebDavItem?>(null) }
 
     val filteredBooks = remember(visibleBooks, searchQuery) {
         val q = searchQuery.trim()
@@ -275,11 +285,15 @@ fun DesktopLibraryScreen(
                             items(filteredBooks, key = { it.bookId }) { book ->
                                 val progress = progressByBookId[book.bookId]
                                 val coverPath = coverPathsByBookId[book.bookId]
+                                val downloadedRecord = downloadedBooksById[book.bookId]
+                                val activeDownload = activeDownloadsById[book.bookId]
                                 val isActive = book.bookId == activePlayingBookId
                                 DesktopBookRow(
                                     book = book,
                                     progress = progress,
                                     coverPath = coverPath,
+                                    downloadedRecord = downloadedRecord,
+                                    activeDownload = activeDownload,
                                     isActive = isActive,
                                     activeCollectionName = activeCollection?.name,
                                     onPlay = { onOpenBook(book) },
@@ -287,6 +301,10 @@ fun DesktopLibraryScreen(
                                         onLoadBookProperties(book.bookId)
                                         propertiesDialogForBook = book
                                     },
+                                    onDownloadBook = { onDownloadBook(book) },
+                                    onCancelDownload = { onCancelBookDownload(book.bookId) },
+                                    onRemoveLocalDownload = { removeDownloadDialogForBook = book },
+                                    onRevealInFolder = { onRevealLocalDownload(book.bookId) },
                                     onOpenAddToCollection = {
                                         if (collections.isNotEmpty()) {
                                             addToCollectionDialogForBook = book
@@ -430,7 +448,37 @@ fun DesktopLibraryScreen(
             account = accountsById[propBook.accountId],
             progress = progressByBookId[propBook.bookId],
             chapterCount = chapterCountByBookId[propBook.bookId],
+            downloadedRecord = downloadedBooksById[propBook.bookId],
             onDismiss = { propertiesDialogForBook = null }
+        )
+    }
+
+    val removeDlBook = removeDownloadDialogForBook
+    if (removeDlBook != null) {
+        AlertDialog(
+            onDismissRequest = { removeDownloadDialogForBook = null },
+            title = { Text("Remove local download?") },
+            text = {
+                Text(
+                    "Deletes only the downloaded copy of \"${BookTitleFormatter.format(removeDlBook.name)}\" on this PC. Your original file on WebDAV is never deleted.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteLocalDownload(removeDlBook.bookId)
+                        removeDownloadDialogForBook = null
+                    }
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { removeDownloadDialogForBook = null }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 
@@ -675,10 +723,16 @@ private fun DesktopBookRow(
     book: WebDavItem,
     progress: BookProgress?,
     coverPath: String?,
+    downloadedRecord: DownloadedBookRecord?,
+    activeDownload: DownloadProgress?,
     isActive: Boolean,
     activeCollectionName: String?,
     onPlay: () -> Unit,
     onOpenProperties: () -> Unit,
+    onDownloadBook: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onRemoveLocalDownload: () -> Unit,
+    onRevealInFolder: () -> Unit,
     onOpenAddToCollection: () -> Unit,
     onRemoveFromCollection: (() -> Unit)?,
     onMarkAsFinished: () -> Unit,
@@ -744,13 +798,43 @@ private fun DesktopBookRow(
                 val folder = book.relativePath.substringBeforeLast('/', "")
                 if (folder.isNotBlank()) add(folder)
             }
-            Text(
-                text = metaParts.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall.tabular(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (downloadedRecord != null) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = "Offline",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 10.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = metaParts.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (activeDownload != null && activeDownload.status == DownloadStatus.FAILED) {
+                Text(
+                    text = activeDownload.errorMessage ?: "Download failed",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         // Right-aligned structured progress & action cluster — keeps progress and ⋮ united
@@ -760,11 +844,32 @@ private fun DesktopBookRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column(
-                modifier = Modifier.width(136.dp),
+                modifier = Modifier.width(148.dp),
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 when {
+                    activeDownload != null && activeDownload.status == DownloadStatus.DOWNLOADING -> {
+                        val dlPct = (activeDownload.progressFraction * 100f).toInt().coerceIn(0, 100)
+                        Text(
+                            text = "Downloading $dlPct%",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ).tabular(),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        LinearProgressIndicator(
+                            progress = { activeDownload.progressFraction },
+                            strokeCap = StrokeCap.Round,
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.5.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                        )
+                    }
                     percentInt != null && hasStarted -> {
                         Text(
                             text = "$percentInt%",
@@ -831,6 +936,44 @@ private fun DesktopBookRow(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false }
                 ) {
+                    val isDownloading = activeDownload?.status == DownloadStatus.DOWNLOADING
+                    when {
+                        isDownloading -> {
+                            DropdownMenuItem(
+                                text = { Text("Cancel download", color = MaterialTheme.colorScheme.error) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onCancelDownload()
+                                }
+                            )
+                        }
+                        downloadedRecord != null -> {
+                            DropdownMenuItem(
+                                text = { Text("Show in folder") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRevealInFolder()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Remove local download", color = MaterialTheme.colorScheme.error) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRemoveLocalDownload()
+                                }
+                            )
+                        }
+                        else -> {
+                            DropdownMenuItem(
+                                text = { Text("Download to PC") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDownloadBook()
+                                }
+                            )
+                        }
+                    }
+                    HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text("Properties") },
                         onClick = {
@@ -883,6 +1026,7 @@ private fun DesktopBookPropertiesDialog(
     account: WebDavAccount?,
     progress: BookProgress?,
     chapterCount: Int?,
+    downloadedRecord: DownloadedBookRecord?,
     onDismiss: () -> Unit
 ) {
     val displayTitle = BookTitleFormatter.format(book.name)
@@ -922,6 +1066,14 @@ private fun DesktopBookPropertiesDialog(
                 )
                 DesktopPropertyRow("Path", book.relativePath.ifBlank { "/" })
                 DesktopPropertyRow("Format & Size", "$formatExt · $sizeText")
+                DesktopPropertyRow(
+                    "Local copy",
+                    if (downloadedRecord != null) {
+                        "Downloaded (${FileSizeFormatter.format(downloadedRecord.sizeBytes)}) · Plays offline\n${downloadedRecord.localLocation}"
+                    } else {
+                        "Streaming from WebDAV"
+                    }
+                )
                 DesktopPropertyRow("Progress", progressSummary)
                 if (chapterCount != null && chapterCount > 0) {
                     DesktopPropertyRow("Chapters", "$chapterCount chapters")

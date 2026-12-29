@@ -248,6 +248,23 @@ class SettingsRepository(
         }
     }
 
+    val downloadDirectoryFlow: Flow<Pair<String, String>> = dataStore.data.map { prefs ->
+        val uri = prefs[KEY_DOWNLOAD_TREE_URI].orEmpty()
+        val label = prefs[KEY_DOWNLOAD_DIR_LABEL].orEmpty()
+        uri to label
+    }
+
+    suspend fun getDownloadTreeUri(): String {
+        return dataStore.data.first()[KEY_DOWNLOAD_TREE_URI].orEmpty()
+    }
+
+    suspend fun saveDownloadDirectory(treeUri: String, displayLabel: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_DOWNLOAD_TREE_URI] = treeUri.trim()
+            prefs[KEY_DOWNLOAD_DIR_LABEL] = displayLabel.trim()
+        }
+    }
+
     private companion object {
         val KEY_BASE_URL = stringPreferencesKey("webdav_base_url")
         val KEY_USERNAME = stringPreferencesKey("webdav_username")
@@ -263,5 +280,7 @@ class SettingsRepository(
         val KEY_PROGRESS_SYNC_ENABLED = booleanPreferencesKey("progress_sync_enabled")
         val KEY_SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
         val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val KEY_DOWNLOAD_TREE_URI = stringPreferencesKey("download_tree_uri")
+        val KEY_DOWNLOAD_DIR_LABEL = stringPreferencesKey("download_dir_label")
     }
 }

@@ -11,6 +11,7 @@ import com.example.audiobookstreamer.data.storage.BookProgressStore
 import com.example.audiobookstreamer.desktop.streaming.AdtsFrameWriter
 import com.example.audiobookstreamer.desktop.streaming.DesktopBookCoverRepository
 import com.example.audiobookstreamer.desktop.streaming.DesktopDiskRangeCache
+import com.example.audiobookstreamer.desktop.streaming.FileByteRangeReader
 import com.example.audiobookstreamer.desktop.streaming.LocalWebDavRangeProxy
 import com.example.audiobookstreamer.desktop.streaming.OkHttpCachedByteRangeReader
 import com.example.audiobookstreamer.player.ChapterLoadState
@@ -44,6 +45,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Closeable
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
@@ -66,6 +68,7 @@ class DesktopPlaybackController(
     private val coverRepository: DesktopBookCoverRepository,
     private val settingsProvider: () -> WebDavSettings,
     val stateStore: PlaybackStateStore = PlaybackStateStore(),
+    private val localFileProvider: (bookId: String) -> File? = { null },
     private val onSyncPullBeforeLoad: suspend () -> Unit = {},
     private val onSyncPushAfterSave: suspend () -> Unit = {}
 ) : Closeable {
@@ -331,6 +334,32 @@ class DesktopPlaybackController(
                 )
             )
 
+            // Check for an offline local downloaded copy FIRST so downloaded audiobooks play
+            // directly from disk with zero network usage and instant seeking.
+            val localFile = localFileProvider(book.bookId)?.takeIf { it.isFile && it.length() > 0L }
+            if (localFile != null) {
+                CoreLogger.i(TAG, "openBook('${book.name}') using LOCAL_DOWNLOAD: ${localFile.absolutePath}")
+                engine.setVolume(_volumePercent.value)
+                engine.setMuted(_isMuted.value)
+                engine.load(
+                    url = localFile.absolutePath,
+                    startPositionMs = resumePositionMs,
+                    speed = speed,
+                    playWhenReady = playWhenReady
+                )
+                if ((cachedChapters.isEmpty() || coverPath == null) && SupportedAudioFormats.isMp4Container(book.name)) {
+                    launchLocalFileMetadataProbe(
+                        book = book,
+                        localFile = localFile,
+                        fetchChapters = cachedChapters.isEmpty(),
+                        fetchCover = coverPath == null
+                    )
+                } else if (cachedChapters.isEmpty()) {
+                    stateStore.update { it.copy(chapterLoadState = ChapterLoadState.UNAVAILABLE) }
+                }
+                return@launch
+            }
+
             // Try cloud-only Lazy MP4 ADTS streaming first for .m4b/.m4a/.mp4 (bypasses multi-MB moov/stsz!).
             var lazyHeader: LazyMp4Header? = null
             if (SupportedAudioFormats.isMp4Container(book.name)) {
@@ -399,6 +428,59 @@ class DesktopPlaybackController(
                     speed = speed,
                     playWhenReady = playWhenReady
                 )
+            }
+        }
+    }
+
+    private fun launchLocalFileMetadataProbe(
+        book: WebDavItem,
+        localFile: File,
+        fetchChapters: Boolean,
+        fetchCover: Boolean
+    ) {
+        chapterJob?.cancel()
+        chapterJob = scope.launch {
+            runCatching {
+                FileByteRangeReader(localFile).use { rawReader ->
+                    val reader = PagedByteRangeReader(rawReader)
+                    val header = headerCache.get(book.bookId) ?: LazyMp4HeaderParser.parse(reader).also { parsed ->
+                        headerCache.put(book.bookId, parsed)
+                    }
+                    if (fetchChapters) {
+                        val chapters = LazyMp4ChapterLoader.loadChapters(header, reader)
+                        if (chapters.isNotEmpty()) {
+                            chapterStore.saveChapters(book.bookId, chapters)
+                            if (activeBook?.bookId == book.bookId) {
+                                stateStore.update { cur ->
+                                    cur.copy(
+                                        chapters = chapters,
+                                        chapterLoadState = ChapterLoadState.LOADED,
+                                        activeChapterIndex = ChapterNavigator.findActiveChapterIndex(
+                                            chapters,
+                                            cur.currentPositionMs
+                                        )
+                                    )
+                                }
+                            }
+                        } else if (activeBook?.bookId == book.bookId) {
+                            stateStore.update { it.copy(chapterLoadState = ChapterLoadState.UNAVAILABLE) }
+                        }
+                    }
+                    if (fetchCover) {
+                        val coverBytes = LazyMp4CoverLoader.loadCoverBytes(header, reader)
+                        if (coverBytes != null && coverBytes.isNotEmpty()) {
+                            val savedPath = coverRepository.saveCoverBytes(book.bookId, coverBytes)
+                            if (savedPath != null && activeBook?.bookId == book.bookId) {
+                                stateStore.update { it.copy(activeCoverPath = savedPath) }
+                            }
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                CoreLogger.w(TAG, "Local file metadata probe skipped for '${book.name}': ${err.message}")
+                if (fetchChapters && activeBook?.bookId == book.bookId) {
+                    stateStore.update { it.copy(chapterLoadState = ChapterLoadState.UNAVAILABLE) }
+                }
             }
         }
     }

@@ -6,6 +6,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -86,9 +87,16 @@ object StreamingPlayerFactory {
             .setDataSourceFactory(cacheDataSourceFactory)
             .setLoadErrorHandlingPolicy(loadErrorPolicy)
 
+        val localExtractorsFactory = DefaultExtractorsFactory()
+            .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS)
+
+        val localMediaSourceFactory = DefaultMediaSourceFactory(context, localExtractorsFactory)
+            .setDataSourceFactory(DefaultDataSource.Factory(context))
+
         val mediaSourceFactory = LazyM4bMediaSourceFactory(
             dataSourceFactory = cacheDataSourceFactory,
             fallbackFactory = fallbackMediaSourceFactory,
+            localFactory = localMediaSourceFactory,
             loadErrorHandlingPolicy = loadErrorPolicy,
             shouldLoadChapters = shouldLoadLazyChapters,
             onChaptersLoaded = onLazyChaptersLoaded,

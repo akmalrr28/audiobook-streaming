@@ -81,6 +81,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audiobookstreamer.data.db.BookProgressEntity
+import com.example.audiobookstreamer.data.download.DownloadProgress
+import com.example.audiobookstreamer.data.download.DownloadStatus
+import com.example.audiobookstreamer.data.download.DownloadedBookRecord
 import com.example.audiobookstreamer.data.library.BookCollection
 import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavItem
@@ -118,6 +121,9 @@ fun LibraryScreen(
     onResetBookProgress: (String) -> Unit = {},
     onMarkBookAsFinished: (WebDavItem) -> Unit = {},
     onLoadBookProperties: (String) -> Unit = {},
+    onDownloadBook: (WebDavItem) -> Unit = {},
+    onCancelBookDownload: (String) -> Unit = {},
+    onDeleteLocalDownload: (String) -> Unit = {},
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     bottomContentPadding: Dp = 24.dp,
@@ -127,6 +133,7 @@ fun LibraryScreen(
     var deletingCollection by remember { mutableStateOf<BookCollection?>(null) }
     var propertiesBook by remember { mutableStateOf<WebDavItem?>(null) }
     var resettingProgressBook by remember { mutableStateOf<WebDavItem?>(null) }
+    var removingDownloadBook by remember { mutableStateOf<WebDavItem?>(null) }
 
     BackHandler(enabled = uiState.isSelectionMode) {
         onExitSelectionMode()
@@ -357,10 +364,14 @@ fun LibraryScreen(
                                 )
                             ) {
                                 val bookProgress = uiState.progressByBookId[book.bookId]
+                                val downloadedRecord = uiState.downloadedBooksById[book.bookId]
+                                val activeDownload = uiState.activeDownloadsById[book.bookId]
                                 AudiobookRow(
                                     item = book,
                                     progress = bookProgress,
                                     coverPath = uiState.coverPathsByBookId[book.bookId],
+                                    downloadedRecord = downloadedRecord,
+                                    activeDownload = activeDownload,
                                     isSelectionMode = uiState.isSelectionMode,
                                     isSelected = book.bookId in uiState.selectedBookIds,
                                     activeCollectionName = activeCollection?.name,
@@ -383,6 +394,9 @@ fun LibraryScreen(
                                         onLoadBookProperties(book.bookId)
                                         propertiesBook = book
                                     },
+                                    onDownloadBook = { onDownloadBook(book) },
+                                    onCancelDownload = { onCancelBookDownload(book.bookId) },
+                                    onRemoveLocalDownload = { removingDownloadBook = book },
                                     onAddToCollection = { onAddBookToCollection(book.bookId) },
                                     onRemoveFromCollection = activeCollection?.let { col ->
                                         { onRemoveBookFromCollection(col.id, book.bookId) }
@@ -428,7 +442,40 @@ fun LibraryScreen(
             account = uiState.accountsById[book.accountId],
             progress = uiState.progressByBookId[book.bookId],
             chapterCount = uiState.chapterCountByBookId[book.bookId],
+            downloadedRecord = uiState.downloadedBooksById[book.bookId],
             onDismiss = { propertiesBook = null }
+        )
+    }
+
+    removingDownloadBook?.let { book ->
+        AlertDialog(
+            onDismissRequest = { removingDownloadBook = null },
+            title = { Text("Remove local download?") },
+            text = {
+                Text(
+                    "Deletes only the downloaded copy of \"${BookTitleFormatter.format(book.name)}\" on this device. Your original file on WebDAV is never deleted.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteLocalDownload(book.bookId)
+                        removingDownloadBook = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { removingDownloadBook = null }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 
@@ -606,12 +653,17 @@ private fun AudiobookRow(
     item: WebDavItem,
     progress: BookProgressEntity?,
     coverPath: String?,
+    downloadedRecord: DownloadedBookRecord?,
+    activeDownload: DownloadProgress?,
     isSelectionMode: Boolean,
     isSelected: Boolean,
     activeCollectionName: String?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onOpenProperties: () -> Unit,
+    onDownloadBook: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onRemoveLocalDownload: () -> Unit,
     onAddToCollection: () -> Unit,
     onRemoveFromCollection: (() -> Unit)?,
     onMarkAsFinished: () -> Unit,
@@ -690,12 +742,40 @@ private fun AudiobookRow(
                     val sizeLabel = FileSizeFormatter.format(item.sizeBytes)
                     if (sizeLabel.isNotEmpty()) add(sizeLabel)
                 }
-                if (metaParts.isNotEmpty() || percentInt != null) {
+                if (metaParts.isNotEmpty() || percentInt != null || downloadedRecord != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        if (downloadedRecord != null) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.SystemUpdate,
+                                        contentDescription = "Downloaded",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = "Offline",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 10.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                         Text(
                             text = metaParts.joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall.tabular(),
@@ -711,13 +791,47 @@ private fun AudiobookRow(
                                     fontWeight = FontWeight.SemiBold
                                 ).tabular(),
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(start = 8.dp)
+                                modifier = Modifier.padding(start = 4.dp)
                             )
                         }
                     }
                 }
 
-                if (progressFraction != null) {
+                if (activeDownload != null && activeDownload.status == DownloadStatus.DOWNLOADING) {
+                    val dlPct = (activeDownload.progressFraction * 100f).toInt().coerceIn(0, 100)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (activeDownload.totalBytes > 0L) {
+                                "Downloading $dlPct% · ${FileSizeFormatter.format(activeDownload.downloadedBytes)} / ${FileSizeFormatter.format(activeDownload.totalBytes)}"
+                            } else {
+                                "Downloading ${FileSizeFormatter.format(activeDownload.downloadedBytes)}..."
+                            },
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        LinearProgressIndicator(
+                            progress = { activeDownload.progressFraction },
+                            strokeCap = StrokeCap.Round,
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.5.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                        )
+                    }
+                } else if (activeDownload != null && activeDownload.status == DownloadStatus.FAILED) {
+                    Text(
+                        text = activeDownload.errorMessage ?: "Download failed",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (progressFraction != null) {
                     LinearProgressIndicator(
                         progress = { progressFraction },
                         strokeCap = StrokeCap.Round,
@@ -758,6 +872,37 @@ private fun AudiobookRow(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false }
                     ) {
+                        val isDownloading = activeDownload?.status == DownloadStatus.DOWNLOADING
+                        when {
+                            isDownloading -> {
+                                DropdownMenuItem(
+                                    text = { Text("Cancel download", color = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onCancelDownload()
+                                    }
+                                )
+                            }
+                            downloadedRecord != null -> {
+                                DropdownMenuItem(
+                                    text = { Text("Remove local download", color = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onRemoveLocalDownload()
+                                    }
+                                )
+                            }
+                            else -> {
+                                DropdownMenuItem(
+                                    text = { Text("Download to device") },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onDownloadBook()
+                                    }
+                                )
+                            }
+                        }
+                        HorizontalDivider()
                         DropdownMenuItem(
                             text = { Text("Properties") },
                             onClick = {
@@ -816,6 +961,7 @@ private fun BookPropertiesDialog(
     account: WebDavAccount?,
     progress: BookProgressEntity?,
     chapterCount: Int?,
+    downloadedRecord: DownloadedBookRecord?,
     onDismiss: () -> Unit
 ) {
     val displayTitle = BookTitleFormatter.format(book.name)
@@ -860,6 +1006,14 @@ private fun BookPropertiesDialog(
                     value = book.relativePath.ifBlank { "/" }
                 )
                 PropertyDetailRow(label = "Format & Size", value = "$formatExt · $sizeText")
+                PropertyDetailRow(
+                    label = "Local copy",
+                    value = if (downloadedRecord != null) {
+                        "Downloaded (${FileSizeFormatter.format(downloadedRecord.sizeBytes)}) · Plays offline"
+                    } else {
+                        "Streaming from WebDAV"
+                    }
+                )
                 PropertyDetailRow(label = "Progress", value = progressSummary)
                 if (chapterCount != null && chapterCount > 0) {
                     PropertyDetailRow(label = "Chapters", value = "$chapterCount chapters")

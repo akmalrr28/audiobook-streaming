@@ -18,6 +18,9 @@ class DesktopAppPaths(
     val bookCoversDir: File get() = File(rootDir, "book_covers")
     val updatesDir: File get() = File(rootDir, "updates")
     val updateMetaFile: File get() = File(rootDir, "update_meta.json")
+    val downloadedBooksIndexFile: File get() = File(rootDir, "downloaded_books.json")
+    val downloadConfigFile: File get() = File(rootDir, "download_config.json")
+    val defaultDownloadsDir: File get() = defaultUserDownloadsDir(rootDir)
 
     fun ensureDirectories() {
         rootDir.mkdirs()
@@ -35,6 +38,21 @@ class DesktopAppPaths(
             }
             val userHome = System.getProperty("user.home") ?: "."
             return File(File(userHome, ".local/share"), "AudiobookStreamer")
+        }
+
+        fun defaultUserDownloadsDir(fallbackRootDir: File): File {
+            val userHome = System.getProperty("user.home")?.takeIf { it.isNotBlank() }
+            if (userHome != null) {
+                val musicDir = File(userHome, "Music")
+                if (musicDir.isDirectory) {
+                    return File(musicDir, "Audiobook Streamer")
+                }
+                val downloadsDir = File(userHome, "Downloads")
+                if (downloadsDir.isDirectory) {
+                    return File(downloadsDir, "Audiobook Streamer")
+                }
+            }
+            return File(fallbackRootDir, "downloads")
         }
     }
 }

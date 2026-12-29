@@ -37,6 +37,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
@@ -56,6 +57,7 @@ class PlaybackSessionManager(
     private val headerCache: LazyMp4HeaderCache? = null,
     private val onLiveNotificationTick: (force: Boolean) -> Unit = {},
     private val onMediaControlsChanged: () -> Unit = {},
+    private val localDownloadUriProvider: (bookId: String) -> String? = { null },
     private val onSyncPullBeforeLoad: suspend () -> Unit = {},
     private val onSyncPushAfterSave: suspend () -> Unit = {}
 ) {
@@ -365,7 +367,8 @@ class PlaybackSessionManager(
         loadJob = scope.launch {
             val settings = settingsProvider().takeIf { it.hasCredentials }
                 ?: settingsRepository.settingsFlow.first()
-            if (!settings.hasCredentials) {
+            val directLocalUri = localDownloadUriProvider(filePath)
+            if (!settings.hasCredentials && directLocalUri == null) {
                 stateStore.update {
                     it.copy(
                         status = PlaybackStatus.ERROR,
@@ -380,15 +383,19 @@ class PlaybackSessionManager(
             val rawUrlOrPath = BookIdentity.extractRemoteUrl(filePath)
             val targetAccount = settings.findAccount(parsedAccountId) ?: settings.primaryAccount
             val targetBaseUrl = targetAccount?.baseUrl ?: settings.baseUrl
-            val resolvedUrl = WebDavUrlResolver.resolveFileUrl(targetBaseUrl, rawUrlOrPath).getOrElse { err ->
-                stateStore.update {
-                    it.copy(
-                        status = PlaybackStatus.ERROR,
-                        isReconnecting = false,
-                        errorMessage = err.message ?: "That file URL isn't valid."
-                    )
+            val resolvedUrl = if (directLocalUri == null) {
+                WebDavUrlResolver.resolveFileUrl(targetBaseUrl, rawUrlOrPath).getOrElse { err ->
+                    stateStore.update {
+                        it.copy(
+                            status = PlaybackStatus.ERROR,
+                            isReconnecting = false,
+                            errorMessage = err.message ?: "That file URL isn't valid."
+                        )
+                    }
+                    return@launch
                 }
-                return@launch
+            } else {
+                WebDavUrlResolver.resolveFileUrl(targetBaseUrl, rawUrlOrPath).getOrNull()
             }
 
             persistProgressWithRewindIfPlaying()
@@ -402,15 +409,22 @@ class PlaybackSessionManager(
 
             mediaCacheManager.reconfigureIfIdle(settings.maxCacheSizeMb, isPlayerActive = false)
 
-            val resolvedUrlStr = resolvedUrl.toString()
+            val resolvedUrlStr = resolvedUrl?.toString() ?: rawUrlOrPath
             val resolvedAccountId = targetAccount?.id ?: parsedAccountId
-            val bookId = BookIdentity.buildBookId(resolvedAccountId, resolvedUrlStr)
+            val bookId = if (directLocalUri != null) {
+                filePath
+            } else {
+                BookIdentity.buildBookId(resolvedAccountId, resolvedUrlStr)
+            }
+            val localPlaybackUri = directLocalUri ?: localDownloadUriProvider(bookId)
             val displayTitle = displayNameOverride?.takeIf { it.isNotBlank() }
-                ?: resolvedUrl.pathSegments.lastOrNull { it.isNotEmpty() }
+                ?: resolvedUrl?.pathSegments?.lastOrNull { it.isNotEmpty() }
                 ?: filePath
             val resolvedRelativePath = relativePathOverride?.takeIf { it.isNotBlank() }
-                ?: targetBaseUrl.trim().toHttpUrlOrNull()?.let { base ->
-                    WebDavUrlResolver.computeRelativePath(base, resolvedUrl)
+                ?: resolvedUrl?.let { url ->
+                    targetBaseUrl.trim().toHttpUrlOrNull()?.let { base ->
+                        WebDavUrlResolver.computeRelativePath(base, url)
+                    }
                 }.orEmpty()
 
             activeBookId = bookId
@@ -424,8 +438,10 @@ class PlaybackSessionManager(
             awaitingLazyChaptersForBookId = null
             transferTracker.reset()
 
-            // Pull latest cross-device WebDAV progress seamlessly before reading saved progress.
-            runCatching { onSyncPullBeforeLoad() }
+            // Pull latest cross-device WebDAV progress with a short timeout so offline local playback never stalls.
+            withTimeoutOrNull(if (localPlaybackUri != null) 1_500L else 3_000L) {
+                runCatching { onSyncPullBeforeLoad() }
+            }
 
             val (savedProgress, cachedChapters) = coroutineScope {
                 val progressDeferred = async { progressRepository.getProgress(bookId) }
@@ -485,9 +501,14 @@ class PlaybackSessionManager(
                 metadataBuilder.setArtworkData(initialArtworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
             }
 
+            val playbackUri = localPlaybackUri ?: resolvedUrlStr
+            Log.d(
+                TAG,
+                "loadBook(bookId=$bookId, source=${if (localPlaybackUri != null) "LOCAL_DOWNLOAD" else "WEBDAV_STREAM"})"
+            )
             val mediaItem = MediaItem.Builder()
                 .setMediaId(bookId)
-                .setUri(resolvedUrlStr)
+                .setUri(playbackUri)
                 .setCustomCacheKey(bookId)
                 .setMediaMetadata(metadataBuilder.build())
                 .build()

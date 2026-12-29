@@ -14,6 +14,7 @@ import com.example.audiobookstreamer.desktop.data.SqliteCollectionStore
 import com.example.audiobookstreamer.desktop.data.SqliteLibraryBookStore
 import com.example.audiobookstreamer.desktop.data.SqliteProgressStore
 import com.example.audiobookstreamer.desktop.data.WindowStateStore
+import com.example.audiobookstreamer.desktop.download.DesktopBookDownloadManager
 import com.example.audiobookstreamer.desktop.player.DesktopPlaybackController
 import com.example.audiobookstreamer.desktop.player.MpvAudioEngine
 import com.example.audiobookstreamer.desktop.streaming.DesktopBookCoverRepository
@@ -61,6 +62,11 @@ class DesktopAppContainer(
 
     val appUpdater = DesktopAppUpdater(paths = paths)
 
+    val bookDownloadManager = DesktopBookDownloadManager(
+        paths = paths,
+        settingsProvider = { latestSettings }
+    )
+
     val latestSettings: WebDavSettings
         get() = settingsRepository.currentSettingsSnapshot
 
@@ -101,6 +107,7 @@ class DesktopAppContainer(
         coverRepository = coverRepository,
         settingsProvider = { latestSettings },
         stateStore = playbackStateStore,
+        localFileProvider = { bookId -> bookDownloadManager.resolveLocalFile(bookId) },
         onSyncPullBeforeLoad = { syncProgressWithWebDav(pushIfDirty = false) },
         onSyncPushAfterSave = { syncProgressWithWebDav(pushIfDirty = true) }
     )
@@ -125,6 +132,7 @@ class DesktopAppContainer(
         // Close local proxy FIRST so any loopback socket held by libmpv breaks immediately
         // instead of stalling mpv_terminate_destroy().
         runCatching { appUpdater.close() }
+        runCatching { bookDownloadManager.close() }
         runCatching { localProxy.close() }
         runCatching { playbackController.close() }
         runCatching { database.close() }

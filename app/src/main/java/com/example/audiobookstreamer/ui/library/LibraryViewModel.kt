@@ -3,6 +3,7 @@ package com.example.audiobookstreamer.ui.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.audiobookstreamer.data.download.AndroidBookDownloadManager
 import com.example.audiobookstreamer.data.library.BookCoverRepository
 import com.example.audiobookstreamer.data.library.LibraryCollectionRepository
 import com.example.audiobookstreamer.data.model.WebDavItem
@@ -33,6 +34,7 @@ class LibraryViewModel(
     private val collectionRepository: LibraryCollectionRepository,
     private val coverRepository: BookCoverRepository,
     private val chapterCacheRepository: ChapterCacheRepository? = null,
+    private val downloadManager: AndroidBookDownloadManager? = null,
     private val onSyncProgress: suspend () -> Unit = {}
 ) : ViewModel() {
 
@@ -73,6 +75,18 @@ class LibraryViewModel(
         viewModelScope.launch {
             coverRepository.coverPaths.collect { coverMap ->
                 _uiState.update { it.copy(coverPathsByBookId = coverMap) }
+            }
+        }
+        downloadManager?.let { dm ->
+            viewModelScope.launch {
+                dm.downloadedBooks.collect { downloaded ->
+                    _uiState.update { it.copy(downloadedBooksById = downloaded) }
+                }
+            }
+            viewModelScope.launch {
+                dm.activeDownloads.collect { active ->
+                    _uiState.update { it.copy(activeDownloadsById = active) }
+                }
             }
         }
         viewModelScope.launch {
@@ -405,6 +419,7 @@ class LibraryViewModel(
         private val collectionRepository: LibraryCollectionRepository,
         private val coverRepository: BookCoverRepository,
         private val chapterCacheRepository: ChapterCacheRepository? = null,
+        private val downloadManager: AndroidBookDownloadManager? = null,
         private val onSyncProgress: suspend () -> Unit = {}
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -416,6 +431,7 @@ class LibraryViewModel(
                 collectionRepository,
                 coverRepository,
                 chapterCacheRepository,
+                downloadManager,
                 onSyncProgress
             ) as T
         }

@@ -261,6 +261,7 @@ class AudiobookPlaybackService : MediaSessionService() {
             headerCache = app.mp4HeaderCache,
             onLiveNotificationTick = { force -> provider.refreshLiveProgress(force = force) },
             onMediaControlsChanged = { syncMediaButtonPreferences() },
+            localDownloadUriProvider = { bookId -> app.bookDownloadManager.resolvePlayableLocalUri(bookId) },
             onSyncPullBeforeLoad = { app.syncProgressWithWebDav(pushIfDirty = false) },
             onSyncPushAfterSave = { app.syncProgressWithWebDav(pushIfDirty = true) }
         )
