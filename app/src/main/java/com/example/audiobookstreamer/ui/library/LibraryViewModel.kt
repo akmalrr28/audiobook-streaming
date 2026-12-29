@@ -93,6 +93,7 @@ class LibraryViewModel(
             collectionRepository.observeCachedBooks().collect { cachedBooks ->
                 _uiState.update { it.copy(allBooks = cachedBooks) }
                 if (cachedBooks.isNotEmpty()) {
+                    downloadManager?.rescanLocalDownloads(cachedBooks)
                     val bookIds = cachedBooks.map { it.bookId }
                     coverRepository.loadCachedPaths(bookIds)
                     scheduleCoverPrefetch(bookIds)
@@ -133,6 +134,7 @@ class LibraryViewModel(
 
     fun refresh() {
         coverRepository.clearMissingMarkers()
+        downloadManager?.rescanLastCatalog()
         syncLibrary(latestSettings)
         viewModelScope.launch { runCatching { onSyncProgress() } }
     }

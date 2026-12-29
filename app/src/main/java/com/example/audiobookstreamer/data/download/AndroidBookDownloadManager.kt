@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.audiobookstreamer.R
+import com.example.audiobookstreamer.data.model.SupportedAudioFormats
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.preferences.SettingsRepository
@@ -61,6 +62,9 @@ class AndroidBookDownloadManager(
     val activeDownloads: StateFlow<Map<String, DownloadProgress>> = _activeDownloads.asStateFlow()
 
     private val downloadJobs = ConcurrentHashMap<String, Job>()
+    @Volatile
+    private var lastCatalogSnapshot: List<WebDavItem> = emptyList()
+    private var rescanJob: Job? = null
 
     val defaultDownloadDir: File
         get() {
@@ -313,11 +317,140 @@ class AndroidBookDownloadManager(
         }
         val label = formatSafTreeUriLabel(treeUri)
         settingsRepository.saveDownloadDirectory(treeUri.toString(), label)
+        rescanLastCatalog()
         return label
     }
 
     suspend fun resetDownloadDirectoryToDefault() {
         settingsRepository.saveDownloadDirectory("", "")
+        rescanLastCatalog()
+    }
+
+    /**
+     * Scans both the app's default Audiobooks directory and the user-selected SAF directory
+     * (if configured) to automatically detect audiobooks copied onto the device outside the app.
+     */
+    fun rescanLocalDownloads(catalogBooks: List<WebDavItem>) {
+        if (catalogBooks.isNotEmpty()) {
+            lastCatalogSnapshot = catalogBooks
+        }
+        val snapshot = lastCatalogSnapshot
+        if (snapshot.isEmpty()) return
+
+        rescanJob?.cancel()
+        rescanJob = scope.launch {
+            val validExisting = _downloadedBooks.value.filterValues { isLocalRecordValid(it) }
+            val candidates = ArrayList<LocalAudioFileCandidate>()
+            scanLocalFileDirRecursive(defaultDownloadDir, depth = 0, out = candidates)
+
+            val customTreeStr = runCatching { settingsRepository.getDownloadTreeUri() }.getOrDefault("")
+            if (customTreeStr.isNotBlank()) {
+                runCatching {
+                    val treeUri = Uri.parse(customTreeStr)
+                    val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                    scanSafTreeRecursive(treeUri, rootDocId, depth = 0, out = candidates)
+                }.onFailure { err ->
+                    Log.w(TAG, "SAF download folder scan skipped: ${err.message}")
+                }
+            }
+
+            val merged = LocalBookMatcher.matchCatalogBooks(
+                catalogBooks = snapshot,
+                localFiles = candidates,
+                existingValidRecords = validExisting
+            )
+            synchronized(indexLock) {
+                if (merged != _downloadedBooks.value) {
+                    saveIndexToDisk(merged)
+                    _downloadedBooks.value = merged
+                }
+            }
+        }
+    }
+
+    fun rescanLastCatalog() {
+        val snapshot = lastCatalogSnapshot
+        if (snapshot.isNotEmpty()) {
+            rescanLocalDownloads(snapshot)
+        }
+    }
+
+    private fun scanLocalFileDirRecursive(
+        dir: File,
+        depth: Int,
+        out: MutableList<LocalAudioFileCandidate>
+    ) {
+        if (depth > MAX_SCAN_DEPTH || !dir.isDirectory) return
+        val children = dir.listFiles() ?: return
+        for (child in children) {
+            if (child.isDirectory) {
+                scanLocalFileDirRecursive(child, depth + 1, out)
+            } else if (child.isFile &&
+                child.length() > 0L &&
+                !child.name.endsWith(".part", ignoreCase = true) &&
+                SupportedAudioFormats.isSupportedAudioFile(child.name)
+            ) {
+                out.add(
+                    LocalAudioFileCandidate(
+                        fileName = child.name,
+                        localLocation = Uri.fromFile(child).toString(),
+                        sizeBytes = child.length(),
+                        lastModifiedMs = child.lastModified()
+                    )
+                )
+            }
+        }
+    }
+
+    private fun scanSafTreeRecursive(
+        treeUri: Uri,
+        parentDocId: String,
+        depth: Int,
+        out: MutableList<LocalAudioFileCandidate>
+    ) {
+        if (depth > MAX_SCAN_DEPTH) return
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+        )
+        appContext.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+            val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+
+            while (cursor.moveToNext()) {
+                val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
+                val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                if (docId.isNullOrBlank() || name.isBlank()) continue
+
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    scanSafTreeRecursive(treeUri, docId, depth + 1, out)
+                } else if (!name.endsWith(".part", ignoreCase = true) &&
+                    SupportedAudioFormats.isSupportedAudioFile(name)
+                ) {
+                    val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else 0L
+                    val lastMod = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
+                    if (size > 0L) {
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        out.add(
+                            LocalAudioFileCandidate(
+                                fileName = name,
+                                localLocation = docUri.toString(),
+                                sizeBytes = size,
+                                lastModifiedMs = lastMod
+                            )
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun isLocalRecordValid(record: DownloadedBookRecord): Boolean {
@@ -474,6 +607,7 @@ class AndroidBookDownloadManager(
         private const val INDEX_FILE_NAME = "downloaded_books.json"
         private const val DOWNLOAD_CHANNEL_ID = "audiobook_downloads"
         private const val DOWNLOAD_NOTIFICATION_BASE_ID = 42000
+        private const val MAX_SCAN_DEPTH = 4
 
         fun formatSafTreeUriLabel(treeUri: Uri): String {
             val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()

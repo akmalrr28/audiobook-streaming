@@ -138,6 +138,12 @@ fun main() {
         container.appUpdater.checkForUpdatesIfDue()
     }
 
+    LaunchedEffect(allBooks) {
+        if (allBooks.isNotEmpty()) {
+            container.bookDownloadManager.rescanLocalDownloads(allBooks)
+        }
+    }
+
     var destination by remember { mutableStateOf(DesktopDestination.LIBRARY) }
     var selectedCollectionId by remember { mutableStateOf<Long?>(null) }
     var searchQuery by remember { mutableStateOf("") }
@@ -156,6 +162,7 @@ fun main() {
     }
 
     fun refreshLibraryAndSync() {
+        container.bookDownloadManager.rescanLastCatalog()
         val enabledAccounts = container.latestSettings.enabledAccounts
         if (enabledAccounts.isEmpty()) {
             scope.launch { container.libraryBookStore.clearCachedBooks() }

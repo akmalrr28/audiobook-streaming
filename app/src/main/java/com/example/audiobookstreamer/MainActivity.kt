@@ -149,6 +149,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         refreshNotificationPermissionState()
         app.appUpdater.refreshInstallPermissionState()
+        app.bookDownloadManager.rescanLastCatalog()
     }
 
     override fun onStop() {

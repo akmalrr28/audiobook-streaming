@@ -5,7 +5,10 @@ import com.example.audiobookstreamer.data.download.DownloadFileNameSanitizer
 import com.example.audiobookstreamer.data.download.DownloadProgress
 import com.example.audiobookstreamer.data.download.DownloadStatus
 import com.example.audiobookstreamer.data.download.DownloadedBookRecord
+import com.example.audiobookstreamer.data.download.LocalAudioFileCandidate
+import com.example.audiobookstreamer.data.download.LocalBookMatcher
 import com.example.audiobookstreamer.data.download.WebDavBookDownloader
+import com.example.audiobookstreamer.data.model.SupportedAudioFormats
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.desktop.data.DesktopAppPaths
@@ -57,6 +60,9 @@ class DesktopBookDownloadManager(
     val activeDownloads: StateFlow<Map<String, DownloadProgress>> = _activeDownloads.asStateFlow()
 
     private val downloadJobs = ConcurrentHashMap<String, Job>()
+    @Volatile
+    private var lastCatalogSnapshot: List<WebDavItem> = emptyList()
+    private var rescanJob: Job? = null
 
     init {
         scope.launch {
@@ -88,6 +94,91 @@ class DesktopBookDownloadManager(
         _customDirPath.value = normalizedPath
         _hasCustomDirectory.value = normalizedPath.isNotBlank()
         _downloadDirectory.value = resolveEffectiveDir(normalizedPath)
+        rescanLastCatalog()
+    }
+
+    /**
+     * Scans both the active download directory (custom or default) and the default downloads
+     * folder to automatically detect audiobooks copied onto this PC outside the app.
+     */
+    fun rescanLocalDownloads(catalogBooks: List<WebDavItem>) {
+        if (catalogBooks.isNotEmpty()) {
+            lastCatalogSnapshot = catalogBooks
+        }
+        val snapshot = lastCatalogSnapshot
+        if (snapshot.isEmpty()) return
+
+        rescanJob?.cancel()
+        rescanJob = scope.launch {
+            rescanLocalDownloadsSync(snapshot)
+        }
+    }
+
+    internal fun rescanLocalDownloadsSync(catalogBooks: List<WebDavItem>) {
+        if (catalogBooks.isNotEmpty()) {
+            lastCatalogSnapshot = catalogBooks
+        }
+        val snapshot = lastCatalogSnapshot
+        if (snapshot.isEmpty()) return
+
+        val validExisting = _downloadedBooks.value.filterValues { rec ->
+            val file = File(rec.localLocation)
+            file.isFile && file.length() > 0L
+        }
+        val dirsToScan = LinkedHashSet<File>().apply {
+            add(_downloadDirectory.value)
+            add(paths.defaultDownloadsDir)
+        }
+        val candidates = ArrayList<LocalAudioFileCandidate>()
+        for (dir in dirsToScan) {
+            scanDirRecursive(dir, depth = 0, out = candidates)
+        }
+
+        val merged = LocalBookMatcher.matchCatalogBooks(
+            catalogBooks = snapshot,
+            localFiles = candidates,
+            existingValidRecords = validExisting
+        )
+        synchronized(indexLock) {
+            if (merged != _downloadedBooks.value) {
+                saveIndexToDisk(merged)
+                _downloadedBooks.value = merged
+            }
+        }
+    }
+
+    fun rescanLastCatalog() {
+        val snapshot = lastCatalogSnapshot
+        if (snapshot.isNotEmpty()) {
+            rescanLocalDownloads(snapshot)
+        }
+    }
+
+    private fun scanDirRecursive(
+        dir: File,
+        depth: Int,
+        out: MutableList<LocalAudioFileCandidate>
+    ) {
+        if (depth > MAX_SCAN_DEPTH || !dir.isDirectory) return
+        val children = dir.listFiles() ?: return
+        for (child in children) {
+            if (child.isDirectory) {
+                scanDirRecursive(child, depth + 1, out)
+            } else if (child.isFile &&
+                child.length() > 0L &&
+                !child.name.endsWith(".part", ignoreCase = true) &&
+                SupportedAudioFormats.isSupportedAudioFile(child.name)
+            ) {
+                out.add(
+                    LocalAudioFileCandidate(
+                        fileName = child.name,
+                        localLocation = child.absolutePath,
+                        sizeBytes = child.length(),
+                        lastModifiedMs = child.lastModified()
+                    )
+                )
+            }
+        }
     }
 
     fun downloadBook(book: WebDavItem) {
@@ -338,5 +429,6 @@ class DesktopBookDownloadManager(
 
     private companion object {
         const val TAG = "DesktopBookDownload"
+        const val MAX_SCAN_DEPTH = 4
     }
 }
