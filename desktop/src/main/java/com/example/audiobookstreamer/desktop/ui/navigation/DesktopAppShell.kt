@@ -55,6 +55,8 @@ import com.example.audiobookstreamer.data.model.WebDavSettings
 import com.example.audiobookstreamer.data.storage.BookProgress
 import com.example.audiobookstreamer.data.update.AppUpdateState
 import com.example.audiobookstreamer.data.update.ReleaseInfo
+import com.example.audiobookstreamer.data.webdav.UploadProgress
+import com.example.audiobookstreamer.data.webdav.WebDavStorageQuota
 import com.example.audiobookstreamer.desktop.ui.common.DesktopIcons
 import com.example.audiobookstreamer.desktop.ui.common.handPointer
 import com.example.audiobookstreamer.desktop.ui.library.DesktopLibraryScreen
@@ -64,8 +66,10 @@ import com.example.audiobookstreamer.desktop.ui.settings.DesktopSettingsScreen
 import com.example.audiobookstreamer.desktop.ui.theme.DesktopEditorialSerifFontFamily
 import com.example.audiobookstreamer.desktop.ui.theme.tabular
 import com.example.audiobookstreamer.desktop.ui.update.DesktopUpdateDialog
+import com.example.audiobookstreamer.desktop.ui.upload.DesktopUploadDialog
 import com.example.audiobookstreamer.player.PlayerUiState
 import com.example.audiobookstreamer.ui.theme.AppTheme
+import java.io.File
 
 enum class DesktopDestination { LIBRARY, SETTINGS }
 
@@ -157,7 +161,17 @@ fun DesktopAppShell(
     onRevealLocalDownload: (String) -> Unit = {},
     onChooseDownloadDirectory: () -> Unit = {},
     onOpenDownloadDirectory: () -> Unit = {},
-    onResetDownloadDirectory: () -> Unit = {}
+    onResetDownloadDirectory: () -> Unit = {},
+    pendingUploadFile: File? = null,
+    activeUploads: List<UploadProgress> = emptyList(),
+    uploadQuotasByAccountId: Map<String, WebDavStorageQuota> = emptyMap(),
+    uploadFoldersByAccountId: Map<String, List<String>> = emptyMap(),
+    onPickLocalAudiobookForUpload: () -> Unit = {},
+    onConfirmUploadAudiobook: (WebDavAccount, String) -> Unit = { _, _ -> },
+    onDismissUploadDialog: () -> Unit = {},
+    onCancelUpload: (String) -> Unit = {},
+    onDismissFailedUpload: (String) -> Unit = {},
+    onDeleteBookFromWebDav: (WebDavItem, Boolean) -> Unit = { _, _ -> }
 ) {
     val activeCollection = remember(selectedCollectionId, collections) {
         selectedCollectionId?.let { id -> collections.firstOrNull { it.id == id } }
@@ -447,12 +461,16 @@ fun DesktopAppShell(
                             chapterCountByBookId = chapterCountByBookId,
                             downloadedBooksById = downloadedBooksById,
                             activeDownloadsById = activeDownloadsById,
+                            activeUploads = activeUploads,
                             activePlayingBookId = playerState.activeBookId,
                             hasCredentials = settings.hasCredentials,
                             isLoading = isLibraryLoading,
                             errorMessage = libraryErrorMessage,
                             onSearchQueryChange = onSearchQueryChange,
                             onRefresh = onRefreshLibrary,
+                            onUploadLocalAudiobook = onPickLocalAudiobookForUpload,
+                            onCancelUpload = onCancelUpload,
+                            onDismissFailedUpload = onDismissFailedUpload,
                             onOpenSettings = { onSelectDestination(DesktopDestination.SETTINGS) },
                             onOpenBook = onOpenBook,
                             onResumeLastPlayed = onResumeLastPlayed,
@@ -465,7 +483,8 @@ fun DesktopAppShell(
                             onDownloadBook = onDownloadBook,
                             onCancelBookDownload = onCancelBookDownload,
                             onDeleteLocalDownload = onDeleteLocalDownload,
-                            onRevealLocalDownload = onRevealLocalDownload
+                            onRevealLocalDownload = onRevealLocalDownload,
+                            onDeleteBookFromWebDav = onDeleteBookFromWebDav
                         )
                         DesktopDestination.SETTINGS -> DesktopSettingsScreen(
                             settings = settings,
@@ -595,6 +614,17 @@ fun DesktopAppShell(
             dismissButton = {
                 TextButton(onClick = { renameTargetCollection = null }) { Text("Cancel") }
             }
+        )
+    }
+
+    if (pendingUploadFile != null) {
+        DesktopUploadDialog(
+            file = pendingUploadFile,
+            accounts = settings.effectiveAccounts,
+            quotasByAccountId = uploadQuotasByAccountId,
+            foldersByAccountId = uploadFoldersByAccountId,
+            onConfirmUpload = onConfirmUploadAudiobook,
+            onDismiss = onDismissUploadDialog
         )
     }
 

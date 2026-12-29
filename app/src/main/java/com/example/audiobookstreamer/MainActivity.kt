@@ -11,11 +11,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.example.audiobookstreamer.data.upload.PickedAndroidAudiobook
 import com.example.audiobookstreamer.ui.library.LibraryViewModel
 import com.example.audiobookstreamer.ui.navigation.AppShell
 import com.example.audiobookstreamer.ui.player.PlayerViewModel
@@ -71,6 +75,9 @@ class MainActivity : ComponentActivity() {
         notificationsEnabledState.value = granted || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
     }
 
+    private val pendingPickedAudiobookState = mutableStateOf<PickedAndroidAudiobook?>(null)
+    private val pickErrorMessageState = mutableStateOf<String?>(null)
+
     private val pickDownloadDirectoryLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
@@ -78,6 +85,23 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 app.bookDownloadManager.setCustomDownloadTree(treeUri)
             }
+        }
+    }
+
+    private val pickLocalAudiobookLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val inspected = app.bookUploadManager.inspectPickedUri(uri)
+            inspected.fold(
+                onSuccess = { picked ->
+                    pendingPickedAudiobookState.value = picked
+                    app.bookUploadManager.loadAccountsUploadMetadata(app.latestSettings.enabledAccounts)
+                },
+                onFailure = { err ->
+                    pickErrorMessageState.value = err.message ?: "Unsupported file selected."
+                }
+            )
         }
     }
 
@@ -95,6 +119,9 @@ class MainActivity : ComponentActivity() {
                 initialValue = "" to ""
             )
             val downloadedBooks by app.bookDownloadManager.downloadedBooks.collectAsStateWithLifecycle()
+            val activeUploadsMap by app.bookUploadManager.activeUploads.collectAsStateWithLifecycle()
+            val accountQuotas by app.bookUploadManager.accountQuotas.collectAsStateWithLifecycle()
+            val foldersByAccountId by app.bookUploadManager.foldersByAccountId.collectAsStateWithLifecycle()
             val (customTreeUri, customLabel) = downloadDirPair
             val hasCustomDir = customTreeUri.isNotBlank()
             val displayDirLabel = if (hasCustomDir) {
@@ -139,8 +166,52 @@ class MainActivity : ComponentActivity() {
                     },
                     onCancelBookDownload = app.bookDownloadManager::cancelDownload,
                     onDeleteLocalDownload = app.bookDownloadManager::deleteLocalDownload,
+                    pendingPickedAudiobook = pendingPickedAudiobookState.value,
+                    activeUploads = activeUploadsMap.values.toList(),
+                    accountQuotas = accountQuotas,
+                    foldersByAccountId = foldersByAccountId,
+                    onPickLocalAudiobookForUpload = {
+                        pickLocalAudiobookLauncher.launch(arrayOf("audio/*", "application/octet-stream"))
+                    },
+                    onConfirmUploadAudiobook = { picked, account, folder ->
+                        pendingPickedAudiobookState.value = null
+                        requestNotificationPermissionIfNeeded()
+                        app.bookUploadManager.startUpload(
+                            picked = picked,
+                            account = account,
+                            remoteFolder = folder
+                        )
+                    },
+                    onDismissUploadSheet = { pendingPickedAudiobookState.value = null },
+                    onCancelUpload = app.bookUploadManager::cancelUpload,
+                    onDismissFailedUpload = app.bookUploadManager::dismissFailedUpload,
+                    onDeleteBookFromWebDav = { book, alsoDeleteLocal ->
+                        val acc = app.latestSettings.findAccount(book.accountId)
+                            ?: app.latestSettings.primaryAccount
+                        if (acc != null) {
+                            app.bookUploadManager.deleteFromWebDav(
+                                book = book,
+                                account = acc,
+                                alsoDeleteLocal = alsoDeleteLocal
+                            )
+                        }
+                    },
                     onPlaybackInitiated = ::requestNotificationPermissionIfNeeded
                 )
+
+                val pickErr = pickErrorMessageState.value
+                if (pickErr != null) {
+                    AlertDialog(
+                        onDismissRequest = { pickErrorMessageState.value = null },
+                        title = { Text("Can't upload file") },
+                        text = { Text(pickErr) },
+                        confirmButton = {
+                            TextButton(onClick = { pickErrorMessageState.value = null }) {
+                                Text("OK")
+                            }
+                        }
+                    )
+                }
             }
         }
     }

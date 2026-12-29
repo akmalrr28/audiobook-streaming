@@ -29,6 +29,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -67,6 +69,8 @@ import com.example.audiobookstreamer.data.library.BookCollection
 import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.storage.BookProgress
+import com.example.audiobookstreamer.data.webdav.UploadProgress
+import com.example.audiobookstreamer.data.webdav.UploadStatus
 import com.example.audiobookstreamer.desktop.ui.common.DesktopBookCoverArtwork
 import com.example.audiobookstreamer.desktop.ui.common.DesktopIcons
 import com.example.audiobookstreamer.desktop.ui.common.desktopScrollbarStyle
@@ -99,12 +103,16 @@ fun DesktopLibraryScreen(
     chapterCountByBookId: Map<String, Int>,
     downloadedBooksById: Map<String, DownloadedBookRecord> = emptyMap(),
     activeDownloadsById: Map<String, DownloadProgress> = emptyMap(),
+    activeUploads: List<UploadProgress> = emptyList(),
     activePlayingBookId: String,
     hasCredentials: Boolean,
     isLoading: Boolean,
     errorMessage: String?,
     onSearchQueryChange: (String) -> Unit,
     onRefresh: () -> Unit,
+    onUploadLocalAudiobook: () -> Unit = {},
+    onCancelUpload: (String) -> Unit = {},
+    onDismissFailedUpload: (String) -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenBook: (WebDavItem) -> Unit,
     onResumeLastPlayed: (BookProgress) -> Unit,
@@ -118,6 +126,7 @@ fun DesktopLibraryScreen(
     onCancelBookDownload: (bookId: String) -> Unit = {},
     onDeleteLocalDownload: (bookId: String) -> Unit = {},
     onRevealLocalDownload: (bookId: String) -> Unit = {},
+    onDeleteBookFromWebDav: (WebDavItem, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalDesktopIsDarkTheme.current
@@ -127,6 +136,8 @@ fun DesktopLibraryScreen(
     var propertiesDialogForBook by remember { mutableStateOf<WebDavItem?>(null) }
     var resetProgressDialogForBook by remember { mutableStateOf<WebDavItem?>(null) }
     var removeDownloadDialogForBook by remember { mutableStateOf<WebDavItem?>(null) }
+    var deleteFromWebDavDialogForBook by remember { mutableStateOf<WebDavItem?>(null) }
+    var alsoDeleteLocalCopy by remember { mutableStateOf(false) }
 
     val filteredBooks = remember(visibleBooks, searchQuery) {
         val q = searchQuery.trim()
@@ -177,6 +188,23 @@ fun DesktopLibraryScreen(
                     focusRequester = searchFocusRequester,
                     modifier = Modifier.widthIn(min = 220.dp, max = 300.dp)
                 )
+
+                OutlinedButton(
+                    onClick = onUploadLocalAudiobook,
+                    enabled = hasCredentials,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(40.dp)
+                        .handPointer(hasCredentials)
+                ) {
+                    Icon(DesktopIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Upload",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
 
                 OutlinedButton(
                     onClick = onRefresh,
@@ -253,6 +281,17 @@ fun DesktopLibraryScreen(
                             }
                         }
 
+                        if (activeUploads.isNotEmpty()) {
+                            items(activeUploads, key = { "upload_${it.uploadId}" }) { upload ->
+                                ActiveDesktopUploadCard(
+                                    upload = upload,
+                                    onCancel = { onCancelUpload(upload.uploadId) },
+                                    onDismiss = { onDismissFailedUpload(upload.uploadId) }
+                                )
+                                Spacer(Modifier.height(10.dp))
+                            }
+                        }
+
                         // Editorial Resume Hero Card (only on All Books root view without active search)
                         if (lastPlayedBook != null && activeCollection == null && searchQuery.isBlank()) {
                             item(key = "resume_hero") {
@@ -317,7 +356,11 @@ fun DesktopLibraryScreen(
                                         { onRemoveBookFromCollection(book.bookId, col.id) }
                                     },
                                     onMarkAsFinished = { onMarkBookAsFinished(book) },
-                                    onResetProgress = { resetProgressDialogForBook = book }
+                                    onResetProgress = { resetProgressDialogForBook = book },
+                                    onDeleteFromWebDav = {
+                                        alsoDeleteLocalCopy = false
+                                        deleteFromWebDavDialogForBook = book
+                                    }
                                 )
                                 HorizontalDivider(
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f),
@@ -476,6 +519,70 @@ fun DesktopLibraryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { removeDownloadDialogForBook = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    val delWebDavBook = deleteFromWebDavDialogForBook
+    if (delWebDavBook != null) {
+        val accountLabel = accountsById[delWebDavBook.accountId]?.name
+            ?: WebDavAccount.DEFAULT_PRIMARY_NAME
+        val hasLocalCopy = downloadedBooksById[delWebDavBook.bookId] != null
+        AlertDialog(
+            onDismissRequest = { deleteFromWebDavDialogForBook = null },
+            title = { Text("Delete from WebDAV?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Permanently deletes \"${BookTitleFormatter.format(delWebDavBook.name)}\" from $accountLabel. This cannot be undone.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (hasLocalCopy) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .handPointer()
+                                .clickable { alsoDeleteLocalCopy = !alsoDeleteLocalCopy }
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Checkbox(
+                                checked = alsoDeleteLocalCopy,
+                                onCheckedChange = { alsoDeleteLocalCopy = it }
+                            )
+                            Text(
+                                text = "Also remove local copy from this PC",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteBookFromWebDav(delWebDavBook, hasLocalCopy && alsoDeleteLocalCopy)
+                        deleteFromWebDavDialogForBook = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.handPointer()
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { deleteFromWebDavDialogForBook = null },
+                    modifier = Modifier.handPointer()
+                ) {
                     Text("Cancel")
                 }
             }
@@ -736,7 +843,8 @@ private fun DesktopBookRow(
     onOpenAddToCollection: () -> Unit,
     onRemoveFromCollection: (() -> Unit)?,
     onMarkAsFinished: () -> Unit,
-    onResetProgress: () -> Unit
+    onResetProgress: () -> Unit,
+    onDeleteFromWebDav: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val rowInteraction = remember { MutableInteractionSource() }
@@ -1014,7 +1122,112 @@ private fun DesktopBookRow(
                             }
                         )
                     }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Delete from WebDAV", color = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                            menuExpanded = false
+                            onDeleteFromWebDav()
+                        }
+                    )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveDesktopUploadCard(
+    upload: UploadProgress,
+    onCancel: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isFailed = upload.status == UploadStatus.FAILED
+    val pct = (upload.progressFraction * 100f).toInt().coerceIn(0, 100)
+    val errMsg = upload.errorMessage
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isFailed) {
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+        } else {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f)
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isFailed) {
+                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            }
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = DesktopIcons.CloudSync,
+                    contentDescription = null,
+                    tint = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = if (isFailed) {
+                            "Upload failed · ${BookTitleFormatter.format(upload.fileName)}"
+                        } else {
+                            "Uploading to ${upload.accountName} · ${BookTitleFormatter.format(upload.fileName)}"
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (isFailed) {
+                            errMsg ?: "Couldn't upload file to WebDAV."
+                        } else if (upload.totalBytes > 0L) {
+                            "${FileSizeFormatter.format(upload.uploadedBytes)} / ${FileSizeFormatter.format(upload.totalBytes)} · $pct%"
+                        } else {
+                            "Uploading..."
+                        },
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                TextButton(
+                    onClick = if (isFailed) onDismiss else onCancel,
+                    modifier = Modifier.handPointer()
+                ) {
+                    Text(if (isFailed) "Dismiss" else "Cancel")
+                }
+            }
+            if (!isFailed) {
+                LinearProgressIndicator(
+                    progress = { upload.progressFraction },
+                    strokeCap = StrokeCap.Round,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                )
             }
         }
     }

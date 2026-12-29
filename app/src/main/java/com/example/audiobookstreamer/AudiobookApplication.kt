@@ -17,6 +17,7 @@ import com.example.audiobookstreamer.data.preferences.SettingsRepository
 import com.example.audiobookstreamer.data.progress.ChapterCacheRepository
 import com.example.audiobookstreamer.data.progress.ProgressRepository
 import com.example.audiobookstreamer.data.update.AndroidAppUpdater
+import com.example.audiobookstreamer.data.upload.AndroidBookUploadManager
 import com.example.audiobookstreamer.data.webdav.WebDavClient
 import com.example.audiobookstreamer.player.MediaCacheManager
 import com.example.audiobookstreamer.player.PlaybackStateStore
@@ -106,6 +107,14 @@ class AudiobookApplication : Application() {
             context = applicationContext,
             settingsRepository = settingsRepository,
             settingsProvider = { latestSettings }
+        )
+    }
+
+    val bookUploadManager by lazy {
+        AndroidBookUploadManager(
+            context = applicationContext,
+            downloadManager = bookDownloadManager,
+            libraryRepository = libraryCollectionRepository
         )
     }
 

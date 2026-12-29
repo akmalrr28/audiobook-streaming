@@ -315,6 +315,23 @@ class DesktopBookDownloadManager(
         }
     }
 
+    /**
+     * Registers an already-existing local file (e.g. an audiobook uploaded by the user)
+     * as the offline playable copy without duplicating the file on disk.
+     */
+    fun registerExistingLocalFile(bookId: String, fileName: String, localFile: File) {
+        if (bookId.isBlank() || !localFile.isFile) return
+        putIndexEntry(
+            DownloadedBookRecord(
+                bookId = bookId,
+                fileName = fileName,
+                localLocation = localFile.absolutePath,
+                sizeBytes = localFile.length(),
+                downloadedAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
     fun openDownloadDirectoryInExplorer() {
         val dir = _downloadDirectory.value
         if (!dir.exists()) dir.mkdirs()

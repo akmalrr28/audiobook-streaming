@@ -21,6 +21,7 @@ import com.example.audiobookstreamer.desktop.streaming.DesktopBookCoverRepositor
 import com.example.audiobookstreamer.desktop.streaming.DesktopDiskRangeCache
 import com.example.audiobookstreamer.desktop.streaming.LocalWebDavRangeProxy
 import com.example.audiobookstreamer.desktop.update.DesktopAppUpdater
+import com.example.audiobookstreamer.desktop.upload.DesktopBookUploadManager
 import com.example.audiobookstreamer.player.PlaybackStateStore
 import com.example.audiobookstreamer.player.PlaybackStatus
 import com.example.audiobookstreamer.player.lazymp4.LazyMp4HeaderCache
@@ -65,6 +66,11 @@ class DesktopAppContainer(
     val bookDownloadManager = DesktopBookDownloadManager(
         paths = paths,
         settingsProvider = { latestSettings }
+    )
+
+    val bookUploadManager = DesktopBookUploadManager(
+        downloadManager = bookDownloadManager,
+        libraryBookStore = libraryBookStore
     )
 
     val latestSettings: WebDavSettings
@@ -132,6 +138,7 @@ class DesktopAppContainer(
         // Close local proxy FIRST so any loopback socket held by libmpv breaks immediately
         // instead of stalling mpv_terminate_destroy().
         runCatching { appUpdater.close() }
+        runCatching { bookUploadManager.close() }
         runCatching { bookDownloadManager.close() }
         runCatching { localProxy.close() }
         runCatching { playbackController.close() }

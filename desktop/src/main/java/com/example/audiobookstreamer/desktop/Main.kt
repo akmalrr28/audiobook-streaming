@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.awt.Dimension
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -48,6 +49,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
 import javax.swing.UIManager
+import javax.swing.filechooser.FileNameExtensionFilter
 import kotlin.system.exitProcess
 
 fun main() {
@@ -133,6 +135,10 @@ fun main() {
     val activeDownloads by container.bookDownloadManager.activeDownloads.collectAsState()
     val downloadDirectory by container.bookDownloadManager.downloadDirectory.collectAsState()
     val hasCustomDownloadDirectory by container.bookDownloadManager.hasCustomDirectory.collectAsState()
+    val activeUploadsMap by container.bookUploadManager.activeUploads.collectAsState()
+    val uploadQuotas by container.bookUploadManager.accountQuotas.collectAsState()
+    val uploadFolders by container.bookUploadManager.foldersByAccountId.collectAsState()
+    var pendingUploadFile by remember { mutableStateOf<File?>(null) }
 
     LaunchedEffect(container) {
         container.appUpdater.checkForUpdatesIfDue()
@@ -542,7 +548,62 @@ fun main() {
                     }
                 },
                 onOpenDownloadDirectory = container.bookDownloadManager::openDownloadDirectoryInExplorer,
-                onResetDownloadDirectory = { container.bookDownloadManager.setDownloadDirectory(null) }
+                onResetDownloadDirectory = { container.bookDownloadManager.setDownloadDirectory(null) },
+                pendingUploadFile = pendingUploadFile,
+                activeUploads = activeUploadsMap.values.toList(),
+                uploadQuotasByAccountId = uploadQuotas,
+                uploadFoldersByAccountId = uploadFolders,
+                onPickLocalAudiobookForUpload = {
+                    val startDir = container.bookDownloadManager.downloadDirectory.value
+                    SwingUtilities.invokeLater {
+                        runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
+                        val chooser = JFileChooser(startDir.takeIf { it.isDirectory }).apply {
+                            dialogTitle = "Choose Local Audiobook to Upload"
+                            fileSelectionMode = JFileChooser.FILES_ONLY
+                            isAcceptAllFileFilterUsed = false
+                            fileFilter = FileNameExtensionFilter(
+                                "Audiobooks (*.m4b, *.m4a, *.mp4, *.mp3)",
+                                "m4b", "m4a", "mp4", "mp3"
+                            )
+                        }
+                        if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                            chooser.selectedFile?.takeIf { it.isFile }?.let { picked ->
+                                pendingUploadFile = picked
+                                container.bookUploadManager.loadAccountsUploadMetadata(
+                                    container.latestSettings.enabledAccounts
+                                )
+                            }
+                        }
+                    }
+                },
+                onConfirmUploadAudiobook = { account, remoteFolder ->
+                    val file = pendingUploadFile
+                    pendingUploadFile = null
+                    if (file != null) {
+                        container.bookUploadManager.startUpload(file, account, remoteFolder)
+                    }
+                },
+                onDismissUploadDialog = { pendingUploadFile = null },
+                onCancelUpload = container.bookUploadManager::cancelUpload,
+                onDismissFailedUpload = container.bookUploadManager::dismissFailedUpload,
+                onDeleteBookFromWebDav = { book, alsoDeleteLocal ->
+                    val account = container.latestSettings.effectiveAccounts
+                        .firstOrNull { it.id == book.accountId }
+                        ?: container.latestSettings.primaryAccount
+                    if (account != null) {
+                        if (playerState.activeBookId == book.bookId) {
+                            container.playbackController.stopAndClear()
+                        }
+                        container.bookUploadManager.deleteFromWebDav(
+                            book = book,
+                            account = account,
+                            alsoDeleteLocal = alsoDeleteLocal,
+                            onError = { err -> libraryErrorMessage = err }
+                        )
+                    } else {
+                        libraryErrorMessage = "No WebDAV account found for this audiobook."
+                    }
+                }
             )
         }
     }

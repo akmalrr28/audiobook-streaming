@@ -27,6 +27,14 @@ class LibraryCollectionRepositoryTest {
             books.forEach { map[it.bookId] = it }
             flow.value = map.values.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         }
+        override suspend fun upsert(book: LibraryBookEntity) {
+            val map = flow.value.associateBy { it.bookId }.toMutableMap()
+            map[book.bookId] = book
+            flow.value = map.values.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        }
+        override suspend fun deleteByBookId(bookId: String) {
+            flow.value = flow.value.filterNot { it.bookId == bookId }
+        }
         override suspend fun clearAll() {
             flow.value = emptyList()
         }
@@ -129,5 +137,29 @@ class LibraryCollectionRepositoryTest {
 
         repo.deleteCollection(id)
         assertEquals(0, repo.observeCollections().first().size)
+    }
+
+    @Test
+    fun `upsertCachedBook and removeCachedBook update library catalog immediately`() = runBlocking {
+        val repo = LibraryCollectionRepository(
+            libraryBookDao = FakeLibraryBookDao(),
+            collectionDao = FakeBookCollectionDao(),
+            nowProvider = { 3_000L }
+        )
+
+        val uploaded = WebDavItem(
+            name = "Morning Star.m4b",
+            url = "https://example.com/dav/Morning%20Star.m4b",
+            relativePath = "Morning Star.m4b",
+            isDirectory = false,
+            sizeBytes = 900L,
+            accountId = "primary",
+            bookId = "https://example.com/dav/Morning%20Star.m4b"
+        )
+        repo.upsertCachedBook(uploaded)
+        assertEquals(listOf("Morning Star.m4b"), repo.observeCachedBooks().first().map { it.name })
+
+        repo.removeCachedBook(uploaded.bookId)
+        assertEquals(0, repo.observeCachedBooks().first().size)
     }
 }

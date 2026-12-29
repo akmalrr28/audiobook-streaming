@@ -48,6 +48,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -88,6 +89,8 @@ import com.example.audiobookstreamer.data.library.BookCollection
 import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.progress.ResumePositionCalculator
+import com.example.audiobookstreamer.data.webdav.UploadProgress
+import com.example.audiobookstreamer.data.webdav.UploadStatus
 import com.example.audiobookstreamer.player.PlaybackSpeedConfig
 import com.example.audiobookstreamer.ui.common.AppIcons
 import com.example.audiobookstreamer.ui.common.BookCoverThumbnail
@@ -124,6 +127,10 @@ fun LibraryScreen(
     onDownloadBook: (WebDavItem) -> Unit = {},
     onCancelBookDownload: (String) -> Unit = {},
     onDeleteLocalDownload: (String) -> Unit = {},
+    activeUploads: List<UploadProgress> = emptyList(),
+    onCancelUpload: (String) -> Unit = {},
+    onDismissFailedUpload: (String) -> Unit = {},
+    onDeleteBookFromWebDav: (book: WebDavItem, alsoDeleteLocal: Boolean) -> Unit = { _, _ -> },
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     bottomContentPadding: Dp = 24.dp,
@@ -134,6 +141,8 @@ fun LibraryScreen(
     var propertiesBook by remember { mutableStateOf<WebDavItem?>(null) }
     var resettingProgressBook by remember { mutableStateOf<WebDavItem?>(null) }
     var removingDownloadBook by remember { mutableStateOf<WebDavItem?>(null) }
+    var deletingWebDavBook by remember { mutableStateOf<WebDavItem?>(null) }
+    var alsoDeleteLocalOnWebDavDelete by remember { mutableStateOf(false) }
 
     BackHandler(enabled = uiState.isSelectionMode) {
         onExitSelectionMode()
@@ -264,6 +273,23 @@ fun LibraryScreen(
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 16.dp, vertical = 8.dp)
                                         )
+                                    }
+
+                                    if (activeUploads.isNotEmpty()) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            activeUploads.forEach { upload ->
+                                                ActiveUploadCard(
+                                                    upload = upload,
+                                                    onCancel = { onCancelUpload(upload.uploadId) },
+                                                    onDismissFailed = { onDismissFailedUpload(upload.uploadId) }
+                                                )
+                                            }
+                                        }
                                     }
 
                                     if (activeCollection == null && lastPlayed != null) {
@@ -397,6 +423,10 @@ fun LibraryScreen(
                                     onDownloadBook = { onDownloadBook(book) },
                                     onCancelDownload = { onCancelBookDownload(book.bookId) },
                                     onRemoveLocalDownload = { removingDownloadBook = book },
+                                    onDeleteFromWebDav = {
+                                        alsoDeleteLocalOnWebDavDelete = false
+                                        deletingWebDavBook = book
+                                    },
                                     onAddToCollection = { onAddBookToCollection(book.bookId) },
                                     onRemoveFromCollection = activeCollection?.let { col ->
                                         { onRemoveBookFromCollection(col.id, book.bookId) }
@@ -473,6 +503,63 @@ fun LibraryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { removingDownloadBook = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    deletingWebDavBook?.let { book ->
+        val accountName = uiState.accountsById[book.accountId]?.name ?: WebDavAccount.DEFAULT_PRIMARY_NAME
+        val hasLocalCopy = book.bookId in uiState.downloadedBooksById
+        AlertDialog(
+            onDismissRequest = { deletingWebDavBook = null },
+            title = { Text("Delete from WebDAV?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "Permanently delete \"${BookTitleFormatter.format(book.name)}\" from $accountName? This cannot be undone.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (hasLocalCopy) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { alsoDeleteLocalOnWebDavDelete = !alsoDeleteLocalOnWebDavDelete }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Checkbox(
+                                checked = alsoDeleteLocalOnWebDavDelete,
+                                onCheckedChange = { alsoDeleteLocalOnWebDavDelete = it }
+                            )
+                            Text(
+                                text = "Also remove local copy from this device",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteBookFromWebDav(book, alsoDeleteLocalOnWebDavDelete)
+                        deletingWebDavBook = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingWebDavBook = null }) {
                     Text("Cancel")
                 }
             }
@@ -664,6 +751,7 @@ private fun AudiobookRow(
     onDownloadBook: () -> Unit,
     onCancelDownload: () -> Unit,
     onRemoveLocalDownload: () -> Unit,
+    onDeleteFromWebDav: () -> Unit,
     onAddToCollection: () -> Unit,
     onRemoveFromCollection: (() -> Unit)?,
     onMarkAsFinished: () -> Unit,
@@ -948,8 +1036,91 @@ private fun AudiobookRow(
                                 }
                             )
                         }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Delete from WebDAV",
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDeleteFromWebDav()
+                            }
+                        )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveUploadCard(
+    upload: UploadProgress,
+    onCancel: () -> Unit,
+    onDismissFailed: () -> Unit
+) {
+    val cleanTitle = BookTitleFormatter.format(upload.fileName)
+    val isFailed = upload.status == UploadStatus.FAILED
+    val pct = (upload.progressFraction * 100f).toInt().coerceIn(0, 100)
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isFailed) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isFailed) "Upload failed · $cleanTitle" else "Uploading $cleanTitle",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (isFailed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (isFailed) {
+                            upload.errorMessage ?: "Upload failed."
+                        } else if (upload.totalBytes > 0L) {
+                            "To ${upload.accountName} · $pct% (${FileSizeFormatter.format(upload.uploadedBytes)} / ${FileSizeFormatter.format(upload.totalBytes)})"
+                        } else {
+                            "To ${upload.accountName} · ${FileSizeFormatter.format(upload.uploadedBytes)}"
+                        },
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = if (isFailed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                TextButton(onClick = if (isFailed) onDismissFailed else onCancel) {
+                    Text(if (isFailed) "Dismiss" else "Cancel")
+                }
+            }
+            if (!isFailed) {
+                LinearProgressIndicator(
+                    progress = { upload.progressFraction },
+                    strokeCap = StrokeCap.Round,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                )
             }
         }
     }

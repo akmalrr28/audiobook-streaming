@@ -52,9 +52,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.audiobookstreamer.data.model.WebDavAccount
 import com.example.audiobookstreamer.data.model.WebDavItem
 import com.example.audiobookstreamer.data.update.AppUpdateState
 import com.example.audiobookstreamer.data.update.ReleaseInfo
+import com.example.audiobookstreamer.data.upload.PickedAndroidAudiobook
+import com.example.audiobookstreamer.data.webdav.UploadProgress
+import com.example.audiobookstreamer.data.webdav.WebDavStorageQuota
 import com.example.audiobookstreamer.player.PlaybackPositionHelper
 import com.example.audiobookstreamer.ui.common.AppIcons
 import com.example.audiobookstreamer.ui.library.AddToCollectionSheet
@@ -72,6 +76,7 @@ import com.example.audiobookstreamer.ui.settings.SettingsViewModel
 import com.example.audiobookstreamer.ui.theme.UiSansFontFamily
 import com.example.audiobookstreamer.ui.theme.tabular
 import com.example.audiobookstreamer.ui.update.AppUpdateSheet
+import com.example.audiobookstreamer.ui.upload.UploadAudiobookSheet
 
 private enum class AppTab(val label: String) {
     LIBRARY("Library"),
@@ -119,6 +124,16 @@ fun AppShell(
     onDownloadBook: (WebDavItem) -> Unit = {},
     onCancelBookDownload: (String) -> Unit = {},
     onDeleteLocalDownload: (String) -> Unit = {},
+    pendingPickedAudiobook: PickedAndroidAudiobook? = null,
+    activeUploads: List<UploadProgress> = emptyList(),
+    accountQuotas: Map<String, WebDavStorageQuota> = emptyMap(),
+    foldersByAccountId: Map<String, List<String>> = emptyMap(),
+    onPickLocalAudiobookForUpload: () -> Unit = {},
+    onConfirmUploadAudiobook: (PickedAndroidAudiobook, WebDavAccount, String) -> Unit = { _, _, _ -> },
+    onDismissUploadSheet: () -> Unit = {},
+    onCancelUpload: (String) -> Unit = {},
+    onDismissFailedUpload: (String) -> Unit = {},
+    onDeleteBookFromWebDav: (book: WebDavItem, alsoDeleteLocal: Boolean) -> Unit = { _, _ -> },
     onPlaybackInitiated: () -> Unit = {}
 ) {
     var activeTab by rememberSaveable { mutableStateOf(AppTab.LIBRARY) }
@@ -297,15 +312,28 @@ fun AppShell(
                                 } else if (activeTab == AppTab.LIBRARY &&
                                     libraryState.errorType != LibraryErrorType.MISSING_CREDENTIALS
                                 ) {
-                                    IconButton(
-                                        onClick = libraryViewModel::refresh,
-                                        enabled = !libraryState.isLoading,
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = AppIcons.Refresh,
-                                            contentDescription = "Refresh library"
-                                        )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (settingsForm.hasAnyActiveAccount) {
+                                            IconButton(
+                                                onClick = onPickLocalAudiobookForUpload,
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = AppIcons.Add,
+                                                    contentDescription = "Add local audiobook"
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = libraryViewModel::refresh,
+                                            enabled = !libraryState.isLoading,
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = AppIcons.Refresh,
+                                                contentDescription = "Refresh library"
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -383,6 +411,10 @@ fun AppShell(
                                     onDownloadBook = onDownloadBook,
                                     onCancelBookDownload = onCancelBookDownload,
                                     onDeleteLocalDownload = onDeleteLocalDownload,
+                                    activeUploads = activeUploads,
+                                    onCancelUpload = onCancelUpload,
+                                    onDismissFailedUpload = onDismissFailedUpload,
+                                    onDeleteBookFromWebDav = onDeleteBookFromWebDav,
                                     onRefresh = libraryViewModel::refresh,
                                     onOpenSettings = {
                                         activeTab = AppTab.SETTINGS
@@ -629,5 +661,18 @@ fun AppShell(
             onSkipVersion = onSkipUpdateVersion,
             onDismiss = onDismissUpdateNotice
         )
+
+        pendingPickedAudiobook?.let { picked ->
+            UploadAudiobookSheet(
+                picked = picked,
+                accounts = settingsForm.accounts,
+                quotasByAccountId = accountQuotas,
+                foldersByAccountId = foldersByAccountId,
+                onConfirmUpload = { account, folder ->
+                    onConfirmUploadAudiobook(picked, account, folder)
+                },
+                onDismiss = onDismissUploadSheet
+            )
+        }
     }
 }

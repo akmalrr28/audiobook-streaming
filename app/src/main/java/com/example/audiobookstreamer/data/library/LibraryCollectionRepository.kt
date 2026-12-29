@@ -62,6 +62,25 @@ class LibraryCollectionRepository(
         libraryBookDao.replaceAll(entities)
     }
 
+    suspend fun upsertCachedBook(item: WebDavItem) {
+        if (item.isDirectory || item.bookId.isBlank()) return
+        libraryBookDao.upsert(
+            LibraryBookEntity(
+                bookId = item.bookId,
+                name = item.name,
+                relativePath = item.relativePath,
+                sizeBytes = item.sizeBytes,
+                syncedAtMs = nowProvider(),
+                accountId = item.accountId
+            )
+        )
+    }
+
+    suspend fun removeCachedBook(bookId: String) {
+        if (bookId.isBlank()) return
+        libraryBookDao.deleteByBookId(bookId)
+    }
+
     suspend fun clearCachedBooks() {
         libraryBookDao.clearAll()
     }

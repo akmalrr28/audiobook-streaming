@@ -310,6 +310,28 @@ class AndroidBookDownloadManager(
         }
     }
 
+    /**
+     * Registers an already-existing local file (e.g. an audiobook just uploaded by the user)
+     * as the offline playable copy without duplicating the file on disk.
+     */
+    fun registerExistingLocalFile(
+        bookId: String,
+        fileName: String,
+        localLocation: String,
+        sizeBytes: Long
+    ) {
+        if (bookId.isBlank() || localLocation.isBlank()) return
+        putIndexEntry(
+            DownloadedBookRecord(
+                bookId = bookId,
+                fileName = fileName,
+                localLocation = localLocation,
+                sizeBytes = sizeBytes,
+                downloadedAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
     suspend fun setCustomDownloadTree(treeUri: Uri): String {
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         runCatching {

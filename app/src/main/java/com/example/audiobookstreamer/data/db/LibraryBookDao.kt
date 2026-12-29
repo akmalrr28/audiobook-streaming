@@ -19,6 +19,12 @@ interface LibraryBookDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(books: List<LibraryBookEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(book: LibraryBookEntity)
+
+    @Query("DELETE FROM library_books WHERE book_id = :bookId")
+    suspend fun deleteByBookId(bookId: String)
+
     @Query("DELETE FROM library_books")
     suspend fun clearAll()
 

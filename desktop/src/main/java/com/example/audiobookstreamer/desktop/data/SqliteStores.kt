@@ -238,6 +238,43 @@ class SqliteLibraryBookStore(
         }
     }
 
+    suspend fun upsertCachedBook(item: WebDavItem) {
+        if (item.isDirectory || item.bookId.isBlank()) return
+        withContext(Dispatchers.IO) {
+            db.withConnection { conn ->
+                conn.prepareStatement(
+                    """
+                    INSERT OR REPLACE INTO library_books
+                        (book_id, name, relative_path, size_bytes, synced_at_ms, account_id)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """.trimIndent()
+                ).use { ps ->
+                    ps.setString(1, item.bookId)
+                    ps.setString(2, item.name)
+                    ps.setString(3, item.relativePath)
+                    if (item.sizeBytes != null) ps.setLong(4, item.sizeBytes!!) else ps.setNull(4, Types.INTEGER)
+                    ps.setLong(5, nowProvider())
+                    ps.setString(6, item.accountId)
+                    ps.executeUpdate()
+                }
+            }
+            revision.value++
+        }
+    }
+
+    suspend fun removeCachedBook(bookId: String) {
+        if (bookId.isBlank()) return
+        withContext(Dispatchers.IO) {
+            db.withConnection { conn ->
+                conn.prepareStatement("DELETE FROM library_books WHERE book_id = ?").use { ps ->
+                    ps.setString(1, bookId)
+                    ps.executeUpdate()
+                }
+            }
+            revision.value++
+        }
+    }
+
     override suspend fun clearCachedBooks() {
         withContext(Dispatchers.IO) {
             db.withConnection { conn ->
