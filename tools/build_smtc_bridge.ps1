@@ -28,9 +28,10 @@ if ($clCmd) {
     Write-Host "Building audiobook_smtc.dll with MSVC (cl.exe)..." -ForegroundColor Cyan
     $tmpObj = Join-Path $env:TEMP ("smtc_build_" + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmpObj -Force | Out-Null
+    $objFile = Join-Path $tmpObj 'audiobook_smtc.obj'
     try {
         & $clCmd.Source /nologo /O2 /EHsc /LD /MT /std:c++17 `
-            "/Fo$tmpObj\" "/Fe$dllOut" $resolvedSrc /link /OUT:"$dllOut" ole32.lib
+            "/Fo$objFile" "/Fe$dllOut" $resolvedSrc /link "/OUT:$dllOut" ole32.lib
         if ($LASTEXITCODE -ne 0) { throw "MSVC cl.exe failed with exit code $LASTEXITCODE" }
     } finally {
         Remove-Item -Path $tmpObj -Recurse -Force -ErrorAction SilentlyContinue
@@ -50,9 +51,16 @@ if (Test-Path $vswhere) {
             Write-Host "Building audiobook_smtc.dll with Visual Studio x64 toolchain..." -ForegroundColor Cyan
             $tmpObj = Join-Path $env:TEMP ("smtc_build_" + [Guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $tmpObj -Force | Out-Null
+            $objFile = Join-Path $tmpObj 'audiobook_smtc.obj'
+            $buildBat = Join-Path $tmpObj 'build.cmd'
             try {
-                $cmd = "`"$vcvars`" >nul && cl.exe /nologo /O2 /EHsc /LD /MT /std:c++17 /Fo`"$tmpObj\`" /Fe`"$dllOut`" `"$resolvedSrc`" /link /OUT:`"$dllOut`" ole32.lib"
-                cmd.exe /c $cmd
+                @(
+                    "@echo off"
+                    "call `"$vcvars`" >nul"
+                    "if errorlevel 1 exit /b %errorlevel%"
+                    "cl.exe /nologo /O2 /EHsc /LD /MT /std:c++17 /Fo`"$objFile`" /Fe`"$dllOut`" `"$resolvedSrc`" /link /OUT:`"$dllOut`" ole32.lib"
+                ) | Set-Content -Path $buildBat -Encoding ASCII
+                & cmd.exe /c $buildBat
                 if ($LASTEXITCODE -ne 0) { throw "Visual Studio cl.exe failed with exit code $LASTEXITCODE" }
             } finally {
                 Remove-Item -Path $tmpObj -Recurse -Force -ErrorAction SilentlyContinue
