@@ -32,6 +32,7 @@ import com.example.audiobookstreamer.data.storage.BookProgress
 import com.example.audiobookstreamer.data.sync.SyncState
 import com.example.audiobookstreamer.desktop.data.SavedWindowState
 import com.example.audiobookstreamer.desktop.os.WindowsMediaKeyBridge
+import com.example.audiobookstreamer.desktop.os.WindowsSmtcBridge
 import com.example.audiobookstreamer.desktop.ui.common.DesktopAppIcon
 import com.example.audiobookstreamer.desktop.ui.navigation.DesktopAppShell
 import com.example.audiobookstreamer.desktop.ui.navigation.DesktopDestination
@@ -72,6 +73,31 @@ fun main() {
 
             var isWindowVisible by remember { mutableStateOf(true) }
 
+            val smtcBridge = remember(container) {
+                WindowsSmtcBridge(
+                    onPlay = { container.playbackController.play() },
+                    onPause = { container.playbackController.pause() },
+                    onStop = { container.playbackController.stopAndClear() },
+                    onNext = {
+                        if (container.playbackController.uiState.value.chapters.size > 1) {
+                            container.playbackController.nextChapter()
+                        } else {
+                            container.playbackController.skipForward()
+                        }
+                    },
+                    onPrevious = {
+                        if (container.playbackController.uiState.value.chapters.size > 1) {
+                            container.playbackController.previousChapter()
+                        } else {
+                            container.playbackController.skipBackward()
+                        }
+                    },
+                    onRewind = { container.playbackController.skipBackward() },
+                    onFastForward = { container.playbackController.skipForward() },
+                    onSeekTo = { posMs -> container.playbackController.seekTo(posMs) }
+                )
+            }
+
             fun shutdownAndExit() {
                 if (!shuttingDown.compareAndSet(false, true)) return
                 // Hide window immediately so clicking X feels instantaneous (<10ms)
@@ -89,6 +115,7 @@ fun main() {
                     )
                 }
                 Thread({
+                    runCatching { smtcBridge.close() }
                     runCatching { container.audioEngine.pause() }
                     runCatching {
                         runBlocking {
@@ -108,16 +135,37 @@ fun main() {
                 }
             }
 
-    // Global Windows hardware media keys (Play/Pause, Next, Previous, Stop)
+    // Native Windows 10/11 System Media Transport Controls (Volume OSD, Quick Settings,
+    // Lock Screen, and Bluetooth/keyboard media controls even when minimized to tray).
+    // Falls back to Win32 RegisterHotKey only if SMTC is unavailable.
     DisposableEffect(container) {
-        val mediaKeys = WindowsMediaKeyBridge(
-            onPlayPause = { container.playbackController.togglePlayPause() },
-            onNext = { container.playbackController.nextChapter() },
-            onPrevious = { container.playbackController.previousChapter() },
-            onStop = { container.playbackController.stopAndClear() }
-        )
-        mediaKeys.start()
-        onDispose { mediaKeys.close() }
+        val smtcActive = smtcBridge.start()
+        val fallbackHotkeys = if (!smtcActive) {
+            WindowsMediaKeyBridge(
+                onPlayPause = { container.playbackController.togglePlayPause() },
+                onNext = {
+                    if (container.playbackController.uiState.value.chapters.size > 1) {
+                        container.playbackController.nextChapter()
+                    } else {
+                        container.playbackController.skipForward()
+                    }
+                },
+                onPrevious = {
+                    if (container.playbackController.uiState.value.chapters.size > 1) {
+                        container.playbackController.previousChapter()
+                    } else {
+                        container.playbackController.skipBackward()
+                    }
+                },
+                onStop = { container.playbackController.stopAndClear() }
+            ).also { it.start() }
+        } else {
+            null
+        }
+        onDispose {
+            fallbackHotkeys?.close()
+            smtcBridge.close()
+        }
     }
 
     val settings by container.settingsRepository.settingsFlow.collectAsState(initial = container.latestSettings)
@@ -142,6 +190,10 @@ fun main() {
 
     LaunchedEffect(container) {
         container.appUpdater.checkForUpdatesIfDue()
+    }
+
+    LaunchedEffect(playerState) {
+        smtcBridge.updateState(playerState)
     }
 
     LaunchedEffect(allBooks) {

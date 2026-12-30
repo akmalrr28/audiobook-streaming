@@ -233,6 +233,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: powershell -ExecutionPolicy Bypass -File tools/fetch_libmpv.ps1
 
+      - name: Build Windows SMTC bridge DLL
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File tools/build_smtc_bridge.ps1
+
       - name: Run desktop tests & package Windows MSI
         shell: pwsh
         run: |
